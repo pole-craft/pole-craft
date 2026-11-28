@@ -54,7 +54,10 @@ def package_names(requirements: list[str]) -> list[str]:
 def test_dependency_lists_are_as_intended(project: dict) -> None:
     assert package_names(project["dependencies"]) == ["matplotlib", "numpy", "pyyaml", "scipy"]
     extras = project["optional-dependencies"]
-    assert sorted(extras) == ["dev", "mesh", "pardiso"]
+    assert sorted(extras) == ["dev", "gpu", "mesh", "pardiso"]
+    # GPU support is large and for NVIDIA cards only: its own extra, never on a Mac.
+    assert package_names(extras["gpu"]) == ["cupy-cuda12x"]
+    assert "sys_platform != 'darwin'" in extras["gpu"][0].split(";")[1]
     # Gmsh is GPL-licensed: it is in the mesh extra and nowhere else.
     assert package_names(extras["mesh"]) == ["gmsh"]
     assert package_names(extras["dev"]) == ["pytest"]

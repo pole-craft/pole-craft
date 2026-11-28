@@ -130,7 +130,7 @@ Favours FEMM:
   machine. FEMM's mesher takes 0.16 s at the same node count. With one solve, meshing is
   Pole-Craft's largest cost; the speed comes from solving many angles on one mesh.
 - **One job at a time.** Both programs ran one job at a time. FEMM can be run in parallel as separate processes, as the waveform
-  reference does with 12; Pole-Craft's parallel runs are not built yet (phase F3).
+  reference does with 12; Pole-Craft's parallel sweeps (below) came after this comparison.
 - **Node count is not accuracy.** Equal node counts were used because the plan asks for them, but
   the two meshes place their nodes differently. The torque table above is the check.
 
@@ -168,15 +168,65 @@ did not help: 9.8 s at 8 workers. Starting 8 processes and importing Pole-Craft
 took 0.5 s (a sweep of 8 cases that need no field solve), so short sweeps gain less. On this machine, use
 as many workers as physical cores; `workers=None` takes every logical core, which here is no faster.
 
+## The GPU
+
+With the optional `gpu` extra and an NVIDIA card, `polecraft.core.compute.solve_batch` can solve many
+linear systems together on the GPU. Measured with [benchmarks/gpu_batch.py](../benchmarks/gpu_batch.py)
+on the machine above, whose card is an NVIDIA GeForce RTX 3050 Laptop GPU with 4 GB (CuPy 14.2.0, CUDA 12.9
+libraries, driver 566.07); results in [benchmarks/gpu_batch.json](../benchmarks/gpu_batch.json). The systems
+are real ones, taken from field solves of the reference design at currents from 0 to 60 A peak, so the
+steel is saturated differently in each. The processor solves them one after another on one core with
+SuperLU; the GPU solves all of a batch at once by conjugate gradients. Best of 3 runs, in seconds, the
+GPU's first-use set-up not counted.
+
+| Model | Unknowns | Systems | Processor (s) | GPU (s) | GPU against processor | "auto" chose |
+|---|---:|---:|---:|---:|---:|---|
+| slice, default mesh | 2,386 | 1 | 0.006 | 0.217 | 39.2 times slower | cpu (too small to test) |
+| slice, default mesh | 2,386 | 8 | 0.053 | 0.221 | 4.2 times slower | cpu (too small to test) |
+| slice, default mesh | 2,386 | 32 | 0.208 | 0.255 | 1.2 times slower | cpu |
+| slice, default mesh | 2,386 | 128 | 0.847 | 0.383 | 2.2 times faster | gpu |
+| slice, default mesh | 2,386 | 512 | 3.443 | 1.379 | 2.5 times faster | gpu |
+| slice, mesh size 0.5 | 7,418 | 1 | 0.026 | 0.385 | 15.0 times slower | cpu (too small to test) |
+| slice, mesh size 0.5 | 7,418 | 8 | 0.214 | 0.418 | 2.0 times slower | cpu |
+| slice, mesh size 0.5 | 7,418 | 32 | 0.889 | 0.483 | 1.8 times faster | gpu |
+| slice, mesh size 0.5 | 7,418 | 128 | 3.571 | 1.663 | 2.1 times faster | gpu |
+| slice, mesh size 0.5 | 7,418 | 512 | 13.682 | 6.158 | 2.2 times faster | gpu |
+| whole machine, default mesh | 14,310 | 1 | 0.036 | 0.789 | 21.8 times slower | cpu (too small to test) |
+| whole machine, default mesh | 14,310 | 8 | 0.291 | 0.816 | 2.8 times slower | cpu |
+| whole machine, default mesh | 14,310 | 32 | 1.165 | 1.609 | 1.4 times slower | cpu |
+| whole machine, default mesh | 14,310 | 128 | 4.724 | 6.142 | 1.3 times slower | cpu |
+
+What this shows:
+
+- **One system is far quicker on the processor**, at every size: a direct solve takes milliseconds, and
+  conjugate gradients need some hundreds of steps (about 400 on the default slice), each a round trip to the
+  GPU. So `solve(problem)` and every study stay on the processor unless the GPU is named.
+- **Large batches of slice-sized systems are about twice as fast on this GPU** as on one processor core,
+  2.5 times at best. On the whole machine the GPU lost at every batch size tried: the number of steps grows
+  with the size of the model.
+- **This is less than the parallel sweep above gives.** Eight processor cores gave 4.6 times; this card
+  gives 2.5 times at best over one core. On this laptop the processor cores are the faster way to run a
+  sweep. A card with more memory bandwidth and faster double-precision arithmetic may do better; that has
+  not been measured.
+- **The two give the same answers**: the largest difference in any system was 8 parts in a million million
+  of the answer's size.
+- **"auto" followed the measurements.** The last column is what a timing test on the first batch of each
+  size chose; batches under 20,000 unknowns in all are not tested and go to the processor.
+
+Nothing in Pole-Craft's studies uses `solve_batch` yet, so installing the `gpu` extra does not speed up
+any study today. It is the base for batched maps.
+
 ## Repeating it
 
 ```
 pip install -e ".[dev,mesh]"
 python benchmarks/femm_comparison.py
 python benchmarks/parallel_sweep.py
+python benchmarks/gpu_batch.py
 ```
 
-The parallel sweep timing takes about 3 minutes and overwrites `benchmarks/parallel_sweep.json`.
+The parallel sweep timing takes about 3 minutes and overwrites `benchmarks/parallel_sweep.json`. The GPU
+timing needs `pip install -e ".[gpu]"` as well, takes a few minutes and overwrites `benchmarks/gpu_batch.json`.
 
 It takes about 40 minutes, nearly all of it FEMM. Do not use the computer for anything else
 meanwhile. It overwrites `benchmarks/baseline.json`. To time Pole-Craft alone, from Python:

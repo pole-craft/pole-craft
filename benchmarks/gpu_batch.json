@@ -1,0 +1,177 @@
+{
+ "date": "2026-11-28",
+ "machine": {
+  "cpu": "AMD Ryzen 9 5900HX with Radeon Graphics",
+  "logical_cores": 16,
+  "ram_gb": 31.4,
+  "os": "Windows-10-10.0.26300-SP0",
+  "python": "3.11.5",
+  "numpy": "2.4.6",
+  "scipy": "1.17.1",
+  "gmsh": "4.15.2",
+  "polecraft": "0.0.5"
+ },
+ "gpu": {
+  "name": "NVIDIA GeForce RTX 3050 Laptop GPU",
+  "memory_GB": 4.0
+ },
+ "cupy": "14.2.0",
+ "design": "designs/qdd_outer_36s42p.yaml",
+ "repeats": 3,
+ "runs": [
+  {
+   "model": "slice, default mesh",
+   "nodes": 2480,
+   "unknowns": 2386,
+   "batch": 1,
+   "cpu_seconds": 0.005525599932298064,
+   "gpu_seconds": 0.21682119998149574,
+   "gpu_speed_up": 0.025484592524945154,
+   "largest_difference": 1.6542862272734407e-12,
+   "auto_chose": "cpu (too small to test)"
+  },
+  {
+   "model": "slice, default mesh",
+   "nodes": 2480,
+   "unknowns": 2386,
+   "batch": 8,
+   "cpu_seconds": 0.05299939995165914,
+   "gpu_seconds": 0.2213062000228092,
+   "gpu_speed_up": 0.23948447872764836,
+   "largest_difference": 2.5157954473330494e-12,
+   "auto_chose": "cpu (too small to test)"
+  },
+  {
+   "model": "slice, default mesh",
+   "nodes": 2480,
+   "unknowns": 2386,
+   "batch": 32,
+   "cpu_seconds": 0.20784610009286553,
+   "gpu_seconds": 0.25522859999909997,
+   "gpu_speed_up": 0.8143527022191027,
+   "largest_difference": 2.678655361566155e-12,
+   "auto_chose": "cpu"
+  },
+  {
+   "model": "slice, default mesh",
+   "nodes": 2480,
+   "unknowns": 2386,
+   "batch": 128,
+   "cpu_seconds": 0.8474654000019655,
+   "gpu_seconds": 0.3834796999581158,
+   "gpu_speed_up": 2.209935493572481,
+   "largest_difference": 3.3553067832643453e-12,
+   "auto_chose": "gpu"
+  },
+  {
+   "model": "slice, default mesh",
+   "nodes": 2480,
+   "unknowns": 2386,
+   "batch": 512,
+   "cpu_seconds": 3.4428961999947205,
+   "gpu_seconds": 1.378957899985835,
+   "gpu_speed_up": 2.49673771768528,
+   "largest_difference": 3.3553067832643453e-12,
+   "auto_chose": "gpu"
+  },
+  {
+   "model": "slice, mesh size 0.5",
+   "nodes": 7596,
+   "unknowns": 7418,
+   "batch": 1,
+   "cpu_seconds": 0.025722499936819077,
+   "gpu_seconds": 0.38514250004664063,
+   "gpu_speed_up": 0.0667869682875925,
+   "largest_difference": 2.789878257251064e-13,
+   "auto_chose": "cpu (too small to test)"
+  },
+  {
+   "model": "slice, mesh size 0.5",
+   "nodes": 7596,
+   "unknowns": 7418,
+   "batch": 8,
+   "cpu_seconds": 0.21416229999158531,
+   "gpu_seconds": 0.4178119000280276,
+   "gpu_speed_up": 0.5125806612430591,
+   "largest_difference": 1.2140718228683759e-12,
+   "auto_chose": "cpu"
+  },
+  {
+   "model": "slice, mesh size 0.5",
+   "nodes": 7596,
+   "unknowns": 7418,
+   "batch": 32,
+   "cpu_seconds": 0.8890141000738367,
+   "gpu_seconds": 0.4826797000132501,
+   "gpu_speed_up": 1.84183030703266,
+   "largest_difference": 2.0336163589075537e-12,
+   "auto_chose": "gpu"
+  },
+  {
+   "model": "slice, mesh size 0.5",
+   "nodes": 7596,
+   "unknowns": 7418,
+   "batch": 128,
+   "cpu_seconds": 3.571050800033845,
+   "gpu_seconds": 1.6629509000340477,
+   "gpu_speed_up": 2.1474180626503947,
+   "largest_difference": 4.145651041672814e-12,
+   "auto_chose": "gpu"
+  },
+  {
+   "model": "slice, mesh size 0.5",
+   "nodes": 7596,
+   "unknowns": 7418,
+   "batch": 512,
+   "cpu_seconds": 13.682074799900874,
+   "gpu_seconds": 6.1579944000113755,
+   "gpu_speed_up": 2.2218394352348874,
+   "largest_difference": 4.145651041672814e-12,
+   "auto_chose": "gpu"
+  },
+  {
+   "model": "whole machine, default mesh",
+   "nodes": 14706,
+   "unknowns": 14310,
+   "batch": 1,
+   "cpu_seconds": 0.03610779996961355,
+   "gpu_seconds": 0.7888227999210358,
+   "gpu_speed_up": 0.04577428539493037,
+   "largest_difference": 1.7335612210116477e-12,
+   "auto_chose": "cpu (too small to test)"
+  },
+  {
+   "model": "whole machine, default mesh",
+   "nodes": 14706,
+   "unknowns": 14310,
+   "batch": 8,
+   "cpu_seconds": 0.29143119999207556,
+   "gpu_seconds": 0.8164836999494582,
+   "gpu_speed_up": 0.3569344985210552,
+   "largest_difference": 5.715742953075003e-12,
+   "auto_chose": "cpu"
+  },
+  {
+   "model": "whole machine, default mesh",
+   "nodes": 14706,
+   "unknowns": 14310,
+   "batch": 32,
+   "cpu_seconds": 1.1653924999991432,
+   "gpu_seconds": 1.6085301999701187,
+   "gpu_speed_up": 0.7245076903254862,
+   "largest_difference": 5.715742953075003e-12,
+   "auto_chose": "cpu"
+  },
+  {
+   "model": "whole machine, default mesh",
+   "nodes": 14706,
+   "unknowns": 14310,
+   "batch": 128,
+   "cpu_seconds": 4.723787499940954,
+   "gpu_seconds": 6.141929799923673,
+   "gpu_speed_up": 0.7691047689929079,
+   "largest_difference": 8.061047965718383e-12,
+   "auto_chose": "cpu"
+  }
+ ]
+}

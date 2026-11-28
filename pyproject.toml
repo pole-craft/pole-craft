@@ -41,6 +41,10 @@ mesh = ["gmsh>=4.11"]
 pardiso = [
     "pypardiso>=0.4; sys_platform != 'darwin' and (platform_machine == 'x86_64' or platform_machine == 'AMD64')",
 ]
+# GPU support for batches of solves: CuPy with NVIDIA's CUDA 12 libraries
+# (about 2 GB). For NVIDIA cards on Windows and Linux; on a Mac this extra
+# installs nothing. Without it, or without a card, the processor is used.
+gpu = ["cupy-cuda12x[ctk]>=14.0; sys_platform != 'darwin'"]
 dev = ["pytest>=8.0"]
 
 [project.urls]

@@ -328,9 +328,11 @@ class _Reduction:
         periodic: ArrayLike | None,
         antiperiodic: bool,
         solver: str | None = None,
+        device: str = "cpu",
     ) -> None:
         self.count = count
         self.solver = solver_name(solver)
+        self.device = device
         fixed, values = _fixed_nodes(fixed_nodes, fixed_values, count)
         self.origin, self.sign = _couplings(periodic, antiperiodic, count)
         self.own = self.origin == np.arange(count)  # nodes with an equation of their own
@@ -389,7 +391,10 @@ class _Reduction:
             # Move the known potentials to the right-hand side: K_ff a_f = f_f - K_fc a_c.
             right = f[self.free] - rows[:, self.fixed] @ self.values
             started = time.perf_counter()
-            potential[self.free] = solve_sparse(rows[:, self.free], right, self.solver)
+            if self.device == "gpu":
+                potential[self.free] = solve_sparse(rows[:, self.free], right, self.solver, "gpu")
+            else:
+                potential[self.free] = solve_sparse(rows[:, self.free], right, self.solver)
             self.solver_seconds += time.perf_counter() - started
         if self.coupled:
             potential = self.sign * potential[self.origin]
@@ -515,6 +520,7 @@ class Solution:
     steps: tuple[float, ...]  # relaxation factor of each iteration; 1 is a full Newton step
     timings: Timings = field(default_factory=Timings)  # where the time of the solve went
     solver: str = DEFAULT_SOLVER  # the sparse solver that was used
+    device: str = "cpu"  # where the linear systems were solved: "cpu" or "gpu"
 
     @property
     def iterations(self) -> int:
@@ -538,7 +544,8 @@ class Solution:
         faster solver could be installed, the last line says how; it is
         then used when named.
         """
-        lines = [f"Timing (solver: {self.solver})"] + self.timings.report().splitlines()[1:]
+        how = "conjugate gradients on the GPU" if self.device == "gpu" else self.solver
+        lines = [f"Timing (solver: {how})"] + self.timings.report().splitlines()[1:]
         hint = compute.faster_solver_hint()
         if hint:
             lines.append(f"  a faster solver can be installed and then named: {hint}")
@@ -564,6 +571,7 @@ def solve(
     tolerance: float = 1e-10,
     max_iterations: int = 30,
     solver: str | None = None,
+    device: str | None = None,
 ) -> Solution:
     """Solve a field problem, with steel that saturates, by Newton iteration.
 
@@ -592,12 +600,20 @@ def solve(
     a warning, and the solve goes on. The solution records the solver that
     was used, and how the time was spent.
 
+    ``device`` is "cpu", "gpu" or "auto", as for
+    ``polecraft.core.compute.device_for``; None means the environment
+    variable POLECRAFT_DEVICE, and "auto" if that is not set. One field
+    solve is quicker on the processor, which "auto" uses; "gpu" is there to
+    check the GPU against it. Without a usable GPU the processor is used,
+    with a warning.
+
     Raises ConvergenceError if ``max_iterations`` is not enough, or if no
     step lowers the residual, which also happens when ``tolerance`` is
     below what rounding allows (about 1e-13).
     """
     began = time.perf_counter()
     solver = solver_name(solver)
+    device = compute.device_for(device)
     compute.prepare(solver)
     spent = {
         # Loading the sparse solver's library, the first time it is used.
@@ -642,6 +658,7 @@ def solve(
         problem.periodic,
         problem.antiperiodic,
         solver,
+        device,
     )
     assembler = Assembler(triangles, count)
 
@@ -734,6 +751,7 @@ def solve(
         residuals=relative(),
         steps=tuple(steps),
         solver=solver,
+        device=device,
     )
     for name, seconds in spent.items():
         solution.timings.add(name, seconds)

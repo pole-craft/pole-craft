@@ -2,7 +2,8 @@
 
 The field solver hands its linear systems to ``solve_sparse`` and names the
 solver to use, so a faster one can be put in without touching the solver's
-logic. All of them run on the processor. Three need nothing beyond SciPy.
+logic. All of them run on the processor; the graphics processor (GPU) has
+its own section at the end. Three need nothing beyond SciPy.
 PARDISO is somewhat quicker but comes in a package of its own, which is
 optional. SciPy's SuperLU is used unless another solver is named; PARDISO is
 used only when asked for by name, and if it is not installed then, SuperLU
@@ -18,15 +19,27 @@ each one core (set the environment variable MKL_NUM_THREADS to 1).
 
 The matrices of a field problem are symmetric and positive definite: the
 stiffness matrix with its fixed nodes taken out.
+
+The GPU (an NVIDIA card, through the optional cupy package) is for batches:
+``solve_batch`` solves many systems together, and with device "auto" a
+short timing test decides whether the GPU or the processor does batches of
+each size. One system alone is quicker on the processor, so "auto" keeps it
+there. With no GPU everything runs on the processor. The device can be
+named in each call, or for a whole run in the environment variable
+POLECRAFT_DEVICE ("auto", "cpu" or "gpu").
 """
 
 from __future__ import annotations
 
+import dataclasses
+import math
+import os
 import platform
 import sys
 import threading
+import time
 import warnings
-from typing import Callable
+from typing import Callable, Sequence
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -303,13 +316,21 @@ def solver_name(solver: str | None) -> str:
 
 
 def solve_sparse(
-    matrix: sparse.spmatrix | ArrayLike, right: ArrayLike, solver: str | None = None
+    matrix: sparse.spmatrix | ArrayLike,
+    right: ArrayLike,
+    solver: str | None = None,
+    device: str | None = None,
 ) -> NDArray[np.float64]:
     """Solve ``matrix @ x = right`` for a sparse, square matrix.
 
     ``solver`` is one of ``known_solvers()``; None means the default,
     SuperLU. If the one named is not installed, a warning says so and the
     default is used. The inputs are not changed.
+
+    ``device`` is as for ``device_for``: the processor unless "gpu" is
+    named, here or in POLECRAFT_DEVICE. The GPU solves by conjugate
+    gradients, to about 1e-9 of the processor's answer, and is slower for
+    one system; a matrix it cannot solve goes to ``solver``.
 
     The answer is checked: it must balance the equations. Raises ValueError
     if it does not, or if the solver cannot factor the matrix, which is what
@@ -318,6 +339,21 @@ def solve_sparse(
     solutions; the field solver rules that case out before it gets here.
     """
     name = solver_name(solver)
+    matrix, right = _checked_system(matrix, right)
+    if matrix.shape[0] == 0:
+        return np.zeros(0)
+    if device_for(device) == "gpu":
+        x, solved = _gpu_solve_batch([matrix.tocsr()], right[None, :], None)
+        if solved[0]:
+            return x[0]
+        # Not a matrix conjugate gradients can solve: the processor does it.
+    return _cpu_solve(name, matrix, right)
+
+
+def _checked_system(
+    matrix: sparse.spmatrix | ArrayLike, right: ArrayLike
+) -> tuple[sparse.csc_matrix, NDArray[np.float64]]:
+    """A system as the solvers take it; raises ValueError for one that cannot be solved."""
     if np.iscomplexobj(matrix.data if sparse.issparse(matrix) else matrix) or np.iscomplexobj(
         right
     ):
@@ -333,9 +369,12 @@ def solve_sparse(
         )
     if not (np.all(np.isfinite(matrix.data)) and np.all(np.isfinite(right))):
         raise ValueError("the matrix and the right-hand side must be finite numbers")
-    if size == 0:
-        return np.zeros(0)
+    return matrix, right
 
+
+def _cpu_solve(
+    name: str, matrix: sparse.csc_matrix, right: NDArray[np.float64]
+) -> NDArray[np.float64]:
     try:
         x = _SOLVERS[name][0](matrix, right)
     except RuntimeError:  # SuperLU: "Factor is exactly singular"
@@ -344,6 +383,383 @@ def solve_sparse(
     if not np.all(np.isfinite(x)) or unbalanced > WORST_RESIDUAL * np.abs(right).max():
         raise ValueError(SINGULAR)
     return x
+
+
+# The graphics processor (GPU).
+
+DEVICES = ("auto", "cpu", "gpu")
+# Environment variable that names the device when the caller does not.
+DEVICE_VARIABLE = "POLECRAFT_DEVICE"
+GPU_EXTRA = "gpu"
+
+# Conjugate gradients on the GPU stop when the equations balance to this
+# fraction of the right-hand side (2-norms). The potential is then good to
+# about 1e-11 of its size on motor models.
+GPU_TOLERANCE = 1e-12
+# The residual is looked at every so many iterations: each look waits for
+# the GPU, which costs more than an iteration.
+GPU_CHECK_EVERY = 25
+# Iterations allowed, as a multiple of the number of unknowns; exact
+# arithmetic needs at most one per unknown.
+GPU_MOST_ITERATIONS = 10
+# A batch smaller than this many unknowns in all is not worth a timing
+# test: the processor does it.
+GPU_LEAST_WORK = 20_000
+# How many systems of a batch the processor solves in a timing test.
+TRIAL_SYSTEMS = 2
+# Share of the GPU's free memory one block of systems may take.
+GPU_MEMORY_SHARE = 0.5
+
+_clock = time.perf_counter
+
+
+class DeviceUnavailableWarning(UserWarning):
+    """The GPU was asked for and there is none that can be used; the processor was used."""
+
+
+@dataclasses.dataclass(frozen=True)
+class GpuStatus:
+    """Whether there is a GPU that can be used, and if not, why."""
+
+    available: bool
+    name: str | None = None  # the card's name
+    memory: int | None = None  # its memory, bytes
+    reason: str | None = None  # why it cannot be used
+
+
+@dataclasses.dataclass(frozen=True)
+class DeviceChoice:
+    """The outcome of a timing test between the processor and the GPU."""
+
+    device: str  # the faster one: "cpu" or "gpu"
+    size: int  # unknowns per system in the test
+    batch: int  # systems in the batch
+    cpu_seconds: float  # for the whole batch, from the systems tried
+    gpu_seconds: float  # for the whole batch, as measured
+
+
+_GPU_STATUS: GpuStatus | None = None
+_CHOICES: dict[tuple[int, int], DeviceChoice] = {}
+
+
+def _detect_gpu() -> GpuStatus:
+    try:
+        with warnings.catch_warnings():
+            # cupy warns when no CUDA toolkit is installed system-wide, which
+            # the gpu extra does not need: its libraries come as packages.
+            warnings.simplefilter("ignore")
+            import cupy
+            import cupyx.scipy.sparse as gpu_sparse
+    except ModuleNotFoundError:
+        return GpuStatus(False, reason="the cupy package is not installed")
+    except Exception as error:  # installed for another CUDA version, or a library is missing
+        return GpuStatus(False, reason=f"cupy is installed but could not be loaded ({error})")
+    try:
+        if cupy.cuda.runtime.getDeviceCount() < 1:
+            return GpuStatus(False, reason="no NVIDIA GPU was found")
+        device = cupy.cuda.Device(0)
+        memory = int(device.mem_info[1])
+        # A small sparse product: shows that the driver and the CUDA libraries work.
+        product = gpu_sparse.identity(3, dtype=float, format="csr") @ cupy.ones(3)
+        if float(product.sum()) != 3.0:
+            return GpuStatus(False, reason="the GPU gave a wrong answer to a small sum")
+        name = _gpu_name(cupy, device.id)
+    except Exception as error:  # no driver, no card, or a CUDA library that will not load
+        return GpuStatus(False, reason=f"the GPU could not be used ({type(error).__name__}: {error})")
+    _LOADED["gpu"] = cupy
+    return GpuStatus(True, name=name, memory=memory)
+
+
+def _gpu_name(cupy: object, number: int) -> str:
+    try:
+        name = cupy.cuda.runtime.getDeviceProperties(number)["name"]
+        return name.decode() if isinstance(name, bytes) else str(name)
+    except Exception:  # a cupy that does not tell
+        return f"CUDA device {number}"
+
+
+def gpu_status(refresh: bool = False) -> GpuStatus:
+    """Whether a GPU can be used here, found out once in a process.
+
+    Looking loads the cupy package and starts the GPU, which takes about a
+    second, so it is done when a GPU is first asked about and not before.
+    """
+    global _GPU_STATUS
+    if _GPU_STATUS is None or refresh:
+        _GPU_STATUS = _detect_gpu()
+    return _GPU_STATUS
+
+
+def gpu_install_hint() -> str:
+    """The command that installs GPU support (NVIDIA cards, Windows and Linux)."""
+    return f'pip install "polecraft[{GPU_EXTRA}]"'
+
+
+def device_request(device: str | None) -> str:
+    """What was asked for: "auto", "cpu" or "gpu".
+
+    None means the environment variable POLECRAFT_DEVICE, and "auto" if that
+    is not set. Raises ValueError for any other name.
+    """
+    asked = device
+    if device is None:
+        device = os.environ.get(DEVICE_VARIABLE, "").strip().lower() or "auto"
+    if not isinstance(device, str) or device not in DEVICES:
+        where = f" (from the environment variable {DEVICE_VARIABLE})" if asked is None else ""
+        raise ValueError(f"unknown device '{device}'{where}; the devices are: {', '.join(DEVICES)}")
+    return device
+
+
+def device_for(device: str | None = None) -> str:
+    """The device one linear system is solved on: "cpu" or "gpu".
+
+    "auto" gives the processor: one system is quicker there at every size
+    measured (docs/benchmarks.md). The GPU is used when named, and if there
+    is none a DeviceUnavailableWarning says why and the processor is used.
+    """
+    device = device_request(device)
+    if device != "gpu":
+        return "cpu"
+    return "gpu" if _gpu_or_warning() else "cpu"
+
+
+def _gpu_or_warning(stacklevel: int = 4) -> bool:
+    status = gpu_status()
+    if not status.available:
+        warnings.warn(
+            f"the GPU was asked for but cannot be used: {status.reason}; the processor is used "
+            f"instead. GPU support is installed with: {gpu_install_hint()}",
+            DeviceUnavailableWarning,
+            stacklevel=stacklevel,
+        )
+    return status.available
+
+
+def device_choices() -> list[DeviceChoice]:
+    """The timing tests made so far in this process."""
+    return list(_CHOICES.values())
+
+
+def forget_device_choices() -> None:
+    """Drop the timing tests made so far, so that the next batch is tested again."""
+    _CHOICES.clear()
+
+
+def _bucket(size: int, batch: int) -> tuple[int, int]:
+    """Sizes within a factor of about 1.4 share one timing test."""
+    return round(2 * math.log2(max(size, 1))), round(2 * math.log2(max(batch, 1)))
+
+
+def solve_batch(
+    matrices: Sequence[sparse.spmatrix],
+    rights: ArrayLike,
+    solver: str | None = None,
+    device: str | None = None,
+    start: ArrayLike | None = None,
+) -> NDArray[np.float64]:
+    """Solve many sparse systems of one size, ``matrices[k] @ x[k] = rights[k]``.
+
+    ``rights`` and the result are (batch, size) arrays. This is the job a
+    GPU can be quicker at: it solves all the systems together by conjugate
+    gradients, which needs symmetric positive definite matrices, as those
+    of a field problem are. The processor solves them one after another
+    with ``solver``, as ``solve_sparse`` does. The two agree to about 1e-9
+    of the size of the answer.
+
+    ``device`` is "cpu", "gpu" or "auto"; None means the environment
+    variable POLECRAFT_DEVICE, and "auto" if that is not set. "auto" uses
+    the processor if there is no GPU or the batch is small. Otherwise the
+    first batch of each size is a timing test: the processor solves the
+    first two systems, the GPU solves all of them, and the faster one does
+    the batches of about that size from then on (``device_choices`` lists
+    the outcomes). If "gpu" is named and there is none, a
+    DeviceUnavailableWarning says why and the processor is used. A system
+    the GPU cannot solve (not positive definite, or not converged) is
+    solved on the processor, so the result does not depend on the device
+    beyond the tolerance.
+
+    ``start`` is a guess at the answer, (batch, size), which shortens the
+    GPU's work; the processor does not use it.
+
+    Raises ValueError as ``solve_sparse`` does, naming the system.
+    """
+    name = solver_name(solver)
+    asked = device_request(device)
+    rights = np.asarray(rights)
+    if rights.ndim != 2 or len(rights) != len(matrices):
+        raise ValueError(
+            f"rights must have one row per matrix ({len(matrices)}), not shape {rights.shape}"
+        )
+    systems = []
+    for number, (matrix, right) in enumerate(zip(matrices, rights)):
+        try:
+            systems.append(_checked_system(matrix, right))
+        except ValueError as error:
+            raise ValueError(f"system {number}: {error}") from None
+    batch = len(systems)
+    size = rights.shape[1]
+    result = np.zeros((batch, size))
+    if batch == 0 or size == 0:
+        return result
+    if start is not None:
+        start = np.asarray(start, dtype=float)
+        if start.shape != result.shape or not np.all(np.isfinite(start)):
+            raise ValueError(f"start must be finite numbers of shape {result.shape}")
+
+    def on_cpu(numbers: Sequence[int]) -> None:
+        for number in numbers:
+            try:
+                result[number] = _cpu_solve(name, *systems[number])
+            except ValueError as error:
+                raise ValueError(f"system {number}: {error}") from None
+
+    def on_gpu() -> None:
+        found, solved = _gpu_solve_batch([matrix.tocsr() for matrix, _ in systems], rights, start)
+        result[solved] = found[solved]
+        on_cpu(np.flatnonzero(~solved))
+
+    everything = range(batch)
+    if asked == "cpu":
+        on_cpu(everything)
+    elif asked == "gpu":
+        on_gpu() if _gpu_or_warning(stacklevel=3) else on_cpu(everything)
+    elif size * batch < GPU_LEAST_WORK or not gpu_status().available:
+        on_cpu(everything)
+    else:
+        key = _bucket(size, batch)
+        if key not in _CHOICES:
+            # The timing test. Its answers are used: nothing is solved twice
+            # except the systems the processor tried.
+            _gpu_ready()
+            tried = min(TRIAL_SYSTEMS, batch)
+            began = _clock()
+            on_gpu()
+            gpu_seconds = _clock() - began
+            began = _clock()
+            on_cpu(range(tried))
+            cpu_seconds = (_clock() - began) * batch / tried
+            _CHOICES[key] = DeviceChoice(
+                "gpu" if gpu_seconds < cpu_seconds else "cpu", size, batch, cpu_seconds, gpu_seconds
+            )
+        elif _CHOICES[key].device == "gpu":
+            on_gpu()
+        else:
+            on_cpu(everything)
+    return result
+
+
+def chosen_device(size: int, batch: int) -> str | None:
+    """The device "auto" uses for batches of about this size; None before the timing test."""
+    choice = _CHOICES.get(_bucket(size, batch))
+    return choice.device if choice else None
+
+
+def _gpu_ready() -> None:
+    """Run a small batch, so that a timing test does not count the GPU's first-use set-up."""
+    if "gpu" not in _READY:
+        small = sparse.identity(4, format="csr") * 2.0
+        _gpu_solve_batch([small, small], np.ones((2, 4)), None)
+        _READY.add("gpu")
+
+
+def _gpu_solve_batch(
+    matrices: Sequence[sparse.csr_matrix],
+    rights: NDArray[np.float64],
+    start: NDArray[np.float64] | None,
+) -> tuple[NDArray[np.float64], NDArray[np.bool_]]:
+    """Solve systems together on the GPU; the answers and which of them are good.
+
+    Blocks of as many systems as the GPU's memory takes at once.
+    """
+    cupy = _LOADED["gpu"]
+    batch, size = rights.shape
+    entries = max(matrix.nnz for matrix in matrices)
+    # Per system: the matrix (value and column of each entry) and six vectors.
+    needed = 12 * entries + 8 * 7 * size
+    free = cupy.cuda.Device().mem_info[0]
+    most = max(int(GPU_MEMORY_SHARE * free // needed), 1)
+    most = min(most, (2**31 - 1) // size)  # row numbers are 32-bit
+    result = np.zeros((batch, size))
+    solved = np.zeros(batch, dtype=bool)
+    for first in range(0, batch, most):
+        block = slice(first, first + most)
+        result[block], solved[block] = _gpu_conjugate_gradients(
+            cupy, matrices[block], rights[block], None if start is None else start[block]
+        )
+    return result, solved
+
+
+def _gpu_conjugate_gradients(
+    cupy: object,
+    matrices: Sequence[sparse.csr_matrix],
+    rights: NDArray[np.float64],
+    start: NDArray[np.float64] | None,
+) -> tuple[NDArray[np.float64], NDArray[np.bool_]]:
+    """Conjugate gradients on a block of systems at once, each scaled by its diagonal.
+
+    The systems are put one after another in one large matrix, so one sparse
+    product serves them all; the step lengths are worked out per system.
+    """
+    from cupyx.scipy.sparse import csr_matrix as gpu_matrix
+
+    batch, size = rights.shape
+    diagonal = np.stack([matrix.diagonal() for matrix in matrices])
+    # A positive definite matrix has a positive diagonal; others go to the processor.
+    possible = np.all(diagonal > 0.0, axis=1)
+    diagonal[~possible] = 1.0
+    counts = np.concatenate([[0], np.cumsum([matrix.nnz for matrix in matrices])])
+    indptr = np.concatenate(
+        [matrix.indptr[:-1] + counts[k] for k, matrix in enumerate(matrices)] + [counts[-1:]]
+    )
+    indices = np.concatenate([matrix.indices + k * size for k, matrix in enumerate(matrices)])
+    data = np.concatenate([matrix.data for matrix in matrices])
+    whole = gpu_matrix(
+        (cupy.asarray(data), cupy.asarray(indices.astype(np.int32)), cupy.asarray(indptr.astype(np.int32))),
+        shape=(batch * size, batch * size),
+    )
+
+    def product(vectors):
+        return (whole @ vectors.ravel()).reshape(batch, size)
+
+    def dot(one, other):
+        return (one * other).sum(axis=1)
+
+    b = cupy.asarray(rights)
+    scale = 1.0 / cupy.asarray(diagonal)
+    target = GPU_TOLERANCE * cupy.sqrt(dot(b, b))
+    x = cupy.zeros_like(b) if start is None else cupy.asarray(start)
+    r = b - product(x) if start is not None else b.copy()
+    z = scale * r
+    p = z.copy()
+    rz = dot(r, z)
+    active = cupy.asarray(possible)
+    broken = cupy.zeros(batch, dtype=bool)
+    for iteration in range(GPU_MOST_ITERATIONS * size + GPU_CHECK_EVERY):
+        if iteration % GPU_CHECK_EVERY == 0:
+            active &= cupy.sqrt(dot(r, r)) > target
+            if not bool(active.any()):  # waits for the GPU
+                break
+        ap = product(p)
+        curvature = dot(p, ap)
+        uphill = curvature > 0.0
+        # Not positive along a direction that is not zero: the matrix is
+        # not positive definite.
+        broken |= active & ~uphill & (rz > 0.0)
+        active &= ~broken
+        moving = active & uphill
+        alpha = cupy.where(moving, rz / cupy.where(moving, curvature, 1.0), 0.0)
+        x += alpha[:, None] * p
+        r -= alpha[:, None] * ap
+        z = scale * r
+        new = dot(r, z)
+        beta = cupy.where(active, new / cupy.where(rz > 0.0, rz, 1.0), 0.0)
+        p = z + beta[:, None] * p
+        rz = new
+    # The residual carried along drifts from the true one; the true one decides.
+    left = b - product(x)
+    good = (cupy.sqrt(dot(left, left)) <= 10.0 * target) & ~broken & cupy.asarray(possible)
+    good &= cupy.isfinite(x).all(axis=1)
+    return cupy.asnumpy(x), cupy.asnumpy(good)
 
 
 class Assembler:
