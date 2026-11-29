@@ -1,0 +1,60 @@
+{
+ "date": "2026-11-28",
+ "machine": {
+  "cpu": "AMD Ryzen 9 5900HX with Radeon Graphics",
+  "logical_cores": 16,
+  "ram_gb": 31.4,
+  "os": "Windows-10-10.0.26300-SP0",
+  "python": "3.11.5",
+  "numpy": "2.4.6",
+  "scipy": "1.17.1",
+  "gmsh": "4.15.2",
+  "polecraft": "0.0.5"
+ },
+ "usable_cores": 16,
+ "design": "designs/qdd_outer_36s42p.yaml",
+ "nodes": 2480,
+ "grid_points": 49,
+ "angles_per_point": 25,
+ "looped_sections": {
+  "turn rotor": 0.4375472000101581,
+  "build problem": 4.033857098547742,
+  "solver start-up": 0.013436098699457943,
+  "assemble": 3.1882797084981576,
+  "boundary conditions": 5.943791888421401,
+  "linear solve": 36.31399640243035,
+  "materials and residual": 6.014369900454767,
+  "other": 4.625195600441657,
+  "results": 2.1401417000452057
+ },
+ "runs": [
+  {
+   "workers": 1,
+   "flux_map_seconds": 63.19965129997581,
+   "efficiency_map_seconds": 0.24411279999185354,
+   "same_as_looped": true,
+   "speed_up": 1.0
+  },
+  {
+   "workers": 2,
+   "flux_map_seconds": 35.05532130005304,
+   "efficiency_map_seconds": 0.23742139991372824,
+   "same_as_looped": true,
+   "speed_up": 1.8028547152377745
+  },
+  {
+   "workers": 4,
+   "flux_map_seconds": 22.39930330007337,
+   "efficiency_map_seconds": 0.2399112000130117,
+   "same_as_looped": true,
+   "speed_up": 2.821500760685213
+  },
+  {
+   "workers": 8,
+   "flux_map_seconds": 20.093730599968694,
+   "efficiency_map_seconds": 0.2411398000549525,
+   "same_as_looped": true,
+   "speed_up": 3.1452422926419783
+  }
+ ]
+}

@@ -392,6 +392,12 @@ def test_too_few_iterations_is_an_error_with_a_report() -> None:
     assert len(lines) == 1 + 1 + 3  # message, heading, start and two iterations
     assert f"{caught.value.residuals[-1]:.3e}" in lines[-1]
     assert lines[-1].endswith(f"{caught.value.steps[-1]:8.4f}")
+    # It comes back whole from a worker process, which pickles it.
+    import pickle
+
+    copy = pickle.loads(pickle.dumps(caught.value))
+    assert type(copy) is ConvergenceError and str(copy) == str(caught.value)
+    assert copy.residuals == caught.value.residuals and copy.steps == caught.value.steps
 
 
 def test_report_lists_every_iteration() -> None:

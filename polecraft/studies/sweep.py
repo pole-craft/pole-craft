@@ -29,7 +29,6 @@ import hashlib
 import itertools
 import json
 import math
-import multiprocessing
 import os
 import pickle
 import time
@@ -38,6 +37,12 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from polecraft.design import Design, design_from_dict, design_to_dict
+from polecraft.studies._parallel import process_pool, usable_cores, worker_count
+
+__all__ = [
+    "CaseResult", "Sweep", "design_for", "run_sweep", "sweep_cases", "usable_cores",
+    "FIXED_COLUMNS", "STORE_FORMAT",
+]
 
 STORE_FORMAT = 1
 # Columns of the result table that are not swept values or results.
@@ -248,20 +253,8 @@ def run_sweep(
     )
 
 
-def usable_cores() -> int:
-    """How many cores this process may run on."""
-    if hasattr(os, "process_cpu_count"):  # Python 3.13 and later
-        return os.process_cpu_count() or 1
-    if hasattr(os, "sched_getaffinity"):
-        return len(os.sched_getaffinity(0))
-    return os.cpu_count() or 1
-
-
 def _check_workers(workers: int | None, evaluate: Callable[..., Any]) -> int:
-    if workers is None:
-        workers = usable_cores()
-    if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
-        raise ValueError(f"workers must be a whole number of at least 1, or None for every core, not {workers!r}")
+    workers = worker_count(workers)
     if workers > 1:
         try:
             pickle.dumps(evaluate)
@@ -282,10 +275,7 @@ def _run_parallel(
     ran: Callable[[int, CaseResult], None],
 ) -> None:
     """Run cases in a pool of processes, handing each result to ``ran`` as it finishes."""
-    # Spawned, not forked, processes: the same on every system, and safe
-    # with libraries that hold threads, such as Gmsh.
-    context = multiprocessing.get_context("spawn")
-    pool = concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=context)
+    pool = process_pool(workers)
     try:
         futures = {pool.submit(_run_case, base, cases[index], evaluate): index for index in to_run}
         for future in concurrent.futures.as_completed(futures):

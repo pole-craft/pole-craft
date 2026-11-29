@@ -44,6 +44,7 @@ speed w as h w + e w^2 + x w^1.5 (hysteresis, eddy current, excess).
 
 from __future__ import annotations
 
+import concurrent.futures
 import math
 import time
 from dataclasses import dataclass
@@ -56,6 +57,7 @@ from scipy.interpolate import RectBivariateSpline
 from polecraft.core.motion import solve_angles
 from polecraft.core.post import flux_linkage, torque
 from polecraft.core.problem import build_problem
+from polecraft.studies._parallel import process_pool, worker_count
 from polecraft.studies.core_loss import core_loss_of_run
 from polecraft.studies.inductance import dq_components
 from polecraft.timing import Timings
@@ -194,6 +196,7 @@ class FluxMap:
     eddy: NDArray[np.float64] | None = None
     excess: NDArray[np.float64] | None = None
     fitted_frequencies: tuple[float, float] | None = None  # Hz, of the loss coefficients
+    workers: int = 1  # processes the grid points were solved in
 
     @property
     def has_core_loss(self) -> bool:
@@ -295,11 +298,17 @@ class FluxMap:
         return cached
 
     def timing_report(self) -> str:
-        """Time spent over all the solves, as text."""
+        """Time spent over all the solves, as text.
+
+        With several workers the times are added over them, so the total is
+        more than the time the map took.
+        """
         count = len(self.d_currents) * len(self.q_currents)
         angles = count * (self.points + (1 if self.has_core_loss else 0))
-        heading = f"Timing ({count} operating points, {angles} rotor angles)"
-        return "\n".join([heading] + self.timings.report().splitlines()[1:])
+        heading = f"Timing ({count} operating points, {angles} rotor angles"
+        if self.workers > 1:
+            heading += f", in {self.workers} worker processes, times added over them"
+        return "\n".join([heading + ")"] + self.timings.report().splitlines()[1:])
 
 
 def _axis(values: ArrayLike, name: str) -> NDArray[np.float64]:
@@ -324,6 +333,7 @@ def flux_map(
     losses: Mapping[str, CoreLossData] | None = None,
     coefficients: Mapping[str, CoreLossCoefficients] | None = None,
     stacking_factor: float | None = None,
+    workers: int | None = 1,
 ) -> FluxMap:
     """Map the flux linkages and torque of a machine over d and q current.
 
@@ -341,12 +351,20 @@ def flux_map(
     With ``losses`` the map holds the core loss too; ``losses``,
     ``coefficients`` and ``stacking_factor`` are as for ``core_loss``, and
     the coefficients are fitted once for the whole map.
+
+    ``workers`` is how many grid points are solved at once, each in its own
+    process; None uses every core this process may use. The points are
+    independent, so the map is the same, to the last digit, with any
+    number of workers. Starting the processes takes a moment, so it pays
+    for maps of more than a few points (see docs/benchmarks.md).
+    Raises ValueError for fewer than one worker.
     """
     d_axis = _axis(d_currents, "d currents")
     q_axis = _axis(q_currents, "q currents")
     least = 8 if losses else 1
     if points < least:
         raise ValueError(f"points must be at least {least}, not {points}")
+    workers = min(worker_count(workers), d_axis.size * q_axis.size)
     if losses:
         fits = dict(coefficients or {})
         for name, data in losses.items():
@@ -358,29 +376,43 @@ def flux_map(
     shape = (d_axis.size, q_axis.size)
     grids = {name: np.empty(shape) for name in ("d", "q", "t", "h", "e", "x")}
     fitted = None
-    for row, i_d in enumerate(d_axis):
-        for column, i_q in enumerate(q_axis):
-            point = operating_point(
-                machine,
-                mesh,
-                materials,
-                float(i_d),
-                float(i_q),
-                points,
-                solver,
-                timings,
-                losses,
-                coefficients,
-                stacking_factor,
-            )
-            grids["d"][row, column] = point.d_linkage
-            grids["q"][row, column] = point.q_linkage
-            grids["t"][row, column] = point.torque
-            if losses:
-                grids["h"][row, column] = point.hysteresis
-                grids["e"][row, column] = point.eddy
-                grids["x"][row, column] = point.excess
-                fitted = point.fitted_frequencies
+    grid = [(row, column) for row in range(d_axis.size) for column in range(q_axis.size)]
+    settings = {
+        "machine": machine, "mesh": mesh, "materials": materials, "points": points, "solver": solver,
+        "losses": losses, "coefficients": coefficients, "stacking_factor": stacking_factor,
+    }
+
+    def place(row: int, column: int, point: OperatingPoint) -> None:
+        nonlocal fitted
+        grids["d"][row, column] = point.d_linkage
+        grids["q"][row, column] = point.q_linkage
+        grids["t"][row, column] = point.torque
+        if losses:
+            grids["h"][row, column] = point.hysteresis
+            grids["e"][row, column] = point.eddy
+            grids["x"][row, column] = point.excess
+            fitted = point.fitted_frequencies
+
+    if workers == 1:
+        for row, column in grid:
+            place(row, column, _solve_point(settings, d_axis[row], q_axis[column], timings))
+    else:
+        pool = process_pool(workers, _start_worker, (settings,))
+        try:
+            futures = {
+                pool.submit(_point_in_worker, float(d_axis[row]), float(q_axis[column])): (row, column)
+                for row, column in grid
+            }
+            for future in concurrent.futures.as_completed(futures):
+                point, spent = future.result()
+                place(*futures[future], point)
+                for name, seconds in spent.stages:
+                    timings.add(name, seconds)
+        except BaseException:
+            # An error in one point, or an interrupt: drop the points not yet started.
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+        pool.shutdown(wait=True)
     return FluxMap(
         d_currents=d_axis,
         q_currents=q_axis,
@@ -394,4 +426,26 @@ def flux_map(
         eddy=grids["e"] if losses else None,
         excess=grids["x"] if losses else None,
         fitted_frequencies=fitted,
+        workers=workers,
     )
+
+
+def _solve_point(settings: Mapping[str, object], i_d: float, i_q: float, timings: Timings) -> OperatingPoint:
+    return operating_point(
+        settings["machine"], settings["mesh"], settings["materials"], float(i_d), float(i_q),
+        settings["points"], settings["solver"], timings, settings["losses"],
+        settings["coefficients"], settings["stacking_factor"],
+    )
+
+
+# What every point of a map shares, sent once to each worker process.
+_WORKER_SETTINGS: dict[str, object] = {}
+
+
+def _start_worker(settings: Mapping[str, object]) -> None:
+    _WORKER_SETTINGS.update(settings)
+
+
+def _point_in_worker(i_d: float, i_q: float) -> tuple[OperatingPoint, Timings]:
+    timings = Timings()
+    return _solve_point(_WORKER_SETTINGS, i_d, i_q, timings), timings

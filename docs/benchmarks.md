@@ -214,7 +214,38 @@ What this shows:
   size chose; batches under 20,000 unknowns in all are not tested and go to the processor.
 
 Nothing in Pole-Craft's studies uses `solve_batch` yet, so installing the `gpu` extra does not speed up
-any study today. It is the base for batched maps.
+any study today.
+
+## Batched maps
+
+`flux_map(..., workers=N)` solves N grid points of a flux map at once, each in its own process. The
+efficiency map, and the copper and core loss in it, are worked out from the flux map in well under a
+second, so the flux map is the part worth speeding up. Measured with
+[benchmarks/flux_map_workers.py](../benchmarks/flux_map_workers.py) on the machine above, results in
+[benchmarks/flux_map_workers.json](../benchmarks/flux_map_workers.json). The map is of the reference design's
+repeating slice at the default mesh (2,480 nodes), placeholder steel and magnet with the M270-35A loss data:
+7 by 7 d and q currents up to 20 A, 24 rotor angles each and one more for the core loss, 1,225 field solves.
+One run of each.
+
+| Workers | Flux map (s) | Speed-up | Efficiency map (s) | Same as looped |
+|---:|---:|---:|---:|---|
+| 1 | 63.2 | 1.00 | 0.2 | yes |
+| 2 | 35.1 | 1.80 | 0.2 | yes |
+| 4 | 22.4 | 2.82 | 0.2 | yes |
+| 8 | 20.1 | 3.15 | 0.2 | yes |
+
+"Same as looped" means every value of the flux map (linkages, torque, the three parts of the core loss)
+and of the efficiency map from it equal to the last digit. The gain is less than the sweep's 4.6 at 8
+workers. Part of the reason is arithmetic: 49 points on 8 workers take 7 rounds, the last with one point,
+where an even share would be 6.1. The rest was not measured; the slowing of each solve when every core is
+busy, seen in the sweep above, is the likely cause.
+
+Why processes and not the GPU: in the looped map, 58 % of the time is in the sparse linear solves, and the
+rest is assembly, the materials, building the problems and the results, which stay on the processor. The
+GPU measured at most 2.5 times one core on the linear solves of slice-sized batches, so on this machine it
+could make a map at most about 1.5 times faster (1 / (0.42 + 0.58 / 2.5)), against 3.15 from 8 processes.
+That figure is worked out from the measurements, not measured, and on the whole machine the GPU was slower
+than one core.
 
 ## Repeating it
 
@@ -223,10 +254,12 @@ pip install -e ".[dev,mesh]"
 python benchmarks/femm_comparison.py
 python benchmarks/parallel_sweep.py
 python benchmarks/gpu_batch.py
+python benchmarks/flux_map_workers.py
 ```
 
 The parallel sweep timing takes about 3 minutes and overwrites `benchmarks/parallel_sweep.json`. The GPU
-timing needs `pip install -e ".[gpu]"` as well, takes a few minutes and overwrites `benchmarks/gpu_batch.json`.
+timing needs `pip install -e ".[gpu]"` as well, takes a few minutes and overwrites `benchmarks/gpu_batch.json`. The map timing takes about 3 minutes
+and overwrites `benchmarks/flux_map_workers.json`.
 
 It takes about 40 minutes, nearly all of it FEMM. Do not use the computer for anything else
 meanwhile. It overwrites `benchmarks/baseline.json`. To time Pole-Craft alone, from Python:

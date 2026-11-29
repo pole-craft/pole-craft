@@ -212,6 +212,23 @@ def test_timing_report(solved: FluxMap) -> None:
     assert "linear solve" in report and "total" in report
 
 
+@pytest.mark.parametrize("workers", [0, -1, 2.5, True, "2"])
+def test_bad_worker_counts_are_refused_before_any_solve(workers) -> None:
+    with pytest.raises(ValueError, match="workers must be a whole number"):
+        flux_map(None, None, MATERIALS, D_AXIS, Q_AXIS, workers=workers)
+
+
+def test_a_batched_map_equals_the_looped_one(small: dict, solved: FluxMap) -> None:
+    # More workers than grid points: one each.
+    batched = flux_map(
+        small["machine"], small["mesh"], MATERIALS, D_AXIS[:2], Q_AXIS[:2], points=POINTS, workers=8
+    )
+    assert batched.workers == 4
+    for name in ("d_linkage", "q_linkage", "torque"):
+        np.testing.assert_array_equal(getattr(batched, name), getattr(solved, name)[:2, :2])
+    assert not batched.has_core_loss
+
+
 def test_operating_point_refuses_bad_input(small: dict) -> None:
     with pytest.raises(ValueError, match="d current"):
         direct(small, math.inf, 1.0)

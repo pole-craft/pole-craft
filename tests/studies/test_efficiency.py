@@ -290,6 +290,44 @@ def motor() -> dict:
     }
 
 
+def test_a_batched_loss_and_efficiency_map_equals_the_looped_one(motor: dict) -> None:
+    looped = motor["map"]
+    batched = flux_map(
+        motor["machine"],
+        motor["mesh"],
+        MATERIALS,
+        looped.d_currents,
+        looped.q_currents,
+        points=looped.points,
+        losses=LOSSES,
+        workers=3,
+    )
+    assert looped.workers == 1 and batched.workers == 3
+    # The same numbers, not only close ones: each point is solved by the same code.
+    for name in ("d_linkage", "q_linkage", "torque", "hysteresis", "eddy", "excess"):
+        np.testing.assert_array_equal(getattr(batched, name), getattr(looped, name), err_msg=name)
+    assert batched.fitted_frequencies == looped.fitted_frequencies
+    report = batched.timing_report()
+    assert report.startswith("Timing (25 operating points, 325 rotor angles, in 3 worker processes")
+    assert "linear solve" in report
+
+    from polecraft.core.winding import end_winding_inductance, phase_winding
+
+    winding = phase_winding(motor["machine"])
+    voltage, current = phase_limits(winding, 24.0, 20.0)
+    result = efficiency_map(
+        batched,
+        motor["result"].speeds,
+        motor["result"].torques,
+        voltage,
+        current,
+        winding.resistance(),
+        end_winding_inductance(motor["machine"]).estimate,
+    )
+    for name in ("torque", "d_current", "q_current", "copper_loss", "core_loss", "efficiency"):
+        np.testing.assert_array_equal(getattr(result, name), getattr(motor["result"], name), err_msg=name)
+
+
 def test_example_balance_and_bounds(motor: dict) -> None:
     result = motor["result"]
     check_balance_and_bounds(result)

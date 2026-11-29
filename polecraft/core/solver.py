@@ -504,7 +504,12 @@ class ConvergenceError(RuntimeError):
     ) -> None:
         self.residuals = residuals
         self.steps = steps
+        self._message = message
         super().__init__(f"{message}\n{_iteration_table(residuals, steps)}")
+
+    def __reduce__(self) -> tuple:
+        # So that it can come back from a worker process whole.
+        return (type(self), (self._message, self.residuals, self.steps))
 
 
 @dataclass(frozen=True, eq=False)
