@@ -1,0 +1,294 @@
+"""Reports: the trade-off set, comparison tables, the trade-off picture and the design report."""
+
+import csv
+import math
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from polecraft.design import load_design
+from polecraft.studies.report import (
+    comparison_table,
+    design_report,
+    draw_trade_off,
+    plot_trade_off,
+    trade_off,
+    trade_off_set,
+    write_design_report,
+    write_table,
+)
+from polecraft.studies.sweep import CaseResult, Sweep
+
+ROOT = Path(__file__).resolve().parents[2]
+OBJECTIVES = {"torque": "max", "loss": "min"}
+
+
+def case(index, torque, loss, ok=True, **extra):
+    results = {"torque": torque, "loss": loss, **extra} if ok else {}
+    return CaseResult(
+        values={"winding.turns_per_coil": index},
+        status="ok" if ok else "failed",
+        results=results,
+        error=None if ok else "RuntimeError: no solve",
+        warnings=(),
+        seconds=0.1,
+    )
+
+
+def sweep_of(*cases):
+    return Sweep(parameters=("winding.turns_per_coil",), cases=tuple(cases))
+
+
+@pytest.fixture(scope="module")
+def design():
+    return load_design(ROOT / "designs" / "qdd_outer_12s10p.yaml")
+
+
+# The trade-off set on synthetic data
+
+
+def test_a_known_front_is_found():
+    # More torque for more loss: (1,1), (2,2), (3,3) all stay; (1,3) and (2,3) are beaten.
+    points = [(1, 1), (2, 2), (3, 3), (1, 3), (2, 3)]
+    assert trade_off_set(points, ["max", "min"]) == [0, 1, 2]
+
+
+def test_both_directions_are_used():
+    points = [(1, 1), (2, 2), (3, 3)]
+    assert trade_off_set(points, ["max", "max"]) == [2]
+    assert trade_off_set(points, ["min", "min"]) == [0]
+    assert trade_off_set(points, ["max", "min"]) == [0, 1, 2]
+    assert trade_off_set(points, ["min", "max"]) == [0, 1, 2]  # along the diagonal none beats another
+
+
+def test_equal_points_are_all_kept_and_a_worse_one_is_dropped():
+    points = [(2, 2), (2, 2), (1, 2)]
+    assert trade_off_set(points, ["max", "max"]) == [0, 1]
+
+
+def test_one_objective_keeps_the_best_and_its_ties():
+    assert trade_off_set([(3,), (5,), (5,), (1,)], ["max"]) == [1, 2]
+    assert trade_off_set([(3,), (5,), (1,)], ["min"]) == [2]
+
+
+def test_no_points_give_an_empty_set():
+    assert trade_off_set([], ["max", "min"]) == []
+
+
+def test_a_single_point_is_its_own_front():
+    assert trade_off_set([(4, 9)], ["max", "min"]) == [0]
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_the_set_matches_a_check_over_random_points(seed):
+    rng = np.random.default_rng(seed)
+    points = rng.integers(0, 6, size=(40, 3)).tolist()  # small integers make ties likely
+    senses = ["max", "min", "max"]
+    sign = [1 if sense == "max" else -1 for sense in senses]
+
+    def beats(a, b):
+        better = [x * s - y * s for x, y, s in zip(a, b, sign)]
+        return all(d >= 0 for d in better) and any(d > 0 for d in better)
+
+    expected = [i for i, p in enumerate(points) if not any(beats(q, p) for q in points)]
+    assert trade_off_set(points, senses) == expected
+    # No kept point is beaten by any point, and every dropped point is beaten by a kept one.
+    kept = set(expected)
+    for i, p in enumerate(points):
+        if i not in kept:
+            assert any(beats(points[j], p) for j in kept)
+
+
+@pytest.mark.parametrize(
+    "points, senses",
+    [
+        ([(1, 2)], ["max"]),
+        ([(1, 2), (3,)], ["max", "min"]),
+        ([(1, math.nan)], ["max", "min"]),
+        ([(1, math.inf)], ["max", "min"]),
+        ([(1, 2)], ["max", "best"]),
+    ],
+)
+def test_bad_input_to_the_set_is_refused(points, senses):
+    with pytest.raises(ValueError):
+        trade_off_set(points, senses)
+
+
+# The trade-off set of a sweep
+
+
+def test_a_sweep_gives_its_front_in_the_order_of_the_sweep():
+    sweep = sweep_of(case(1, 1.0, 1.0), case(2, 3.0, 3.0), case(3, 2.0, 3.0), case(4, 2.0, 2.0))
+    found = trade_off(sweep, OBJECTIVES)
+    assert [c.values["winding.turns_per_coil"] for c in found] == [1, 2, 4]
+
+
+def test_failed_cases_and_missing_or_bad_numbers_are_left_out():
+    sweep = sweep_of(
+        case(1, 5.0, 1.0, ok=False),  # would win, but failed
+        case(2, 2.0, 2.0),
+        case(3, math.nan, 0.1),
+        case(4, None, 0.1),
+        case(5, True, 0.1),  # True/False is not a number
+        case(6, 1.0, 1.0),
+    )
+    found = trade_off(sweep, OBJECTIVES)
+    assert [c.values["winding.turns_per_coil"] for c in found] == [2, 6]
+
+
+def test_a_sweep_with_nothing_to_compare_gives_an_empty_front():
+    assert trade_off(sweep_of(case(1, None, None), case(2, 1.0, 1.0, ok=False)), OBJECTIVES) == ()
+
+
+def test_an_unknown_objective_or_direction_is_refused():
+    sweep = sweep_of(case(1, 1.0, 1.0))
+    with pytest.raises(ValueError, match="no result named 'power'"):
+        trade_off(sweep, {"power": "max"})
+    with pytest.raises(ValueError, match="'max' or 'min'"):
+        trade_off(sweep, {"torque": "biggest"})
+    with pytest.raises(ValueError, match="at least 1"):
+        trade_off(sweep, {})
+
+
+# The comparison table
+
+
+def test_the_table_lists_the_evaluated_cases():
+    sweep = sweep_of(case(1, 1.0, 1.0), case(2, 2.0, 2.0), case(3, 0, 0, ok=False))
+    lines = comparison_table(sweep).splitlines()
+    assert lines[0] == "| winding.turns_per_coil | torque | loss |"
+    assert lines[1] == "|---|---|---|"
+    assert lines[2:4] == ["| 1 | 1 | 1 |", "| 2 | 2 | 2 |"]
+    assert lines[-1] == "1 failed case not shown."
+    assert len(lines) == 6  # header, rule, two cases, blank, failed line
+
+
+def test_the_table_shows_four_significant_digits_and_yes_no():
+    sweep = sweep_of(case(1, 1.23456789, 2.0, saturated=True, note="a|b"))
+    row = comparison_table(sweep).splitlines()[2]
+    assert row == "| 1 | 1.235 | 2 | yes | a\\|b |"
+
+
+def test_columns_pick_and_order_and_sorting_works():
+    sweep = sweep_of(case(1, 3.0, 1.0), case(2, 1.0, 2.0), case(3, 2.0, 3.0), case(4, None, 4.0))
+    text = comparison_table(sweep, columns=["loss", "torque"], sort_by="torque", descending=True)
+    lines = text.splitlines()
+    assert lines[0] == "| loss | torque |"
+    assert [line.split(" | ")[0].strip("| ") for line in lines[2:]] == ["1", "3", "2", "4"]  # None last
+    ascending = comparison_table(sweep, sort_by="torque").splitlines()[2:]
+    assert [line.split(" | ")[0].strip("| ") for line in ascending] == ["2", "3", "1", "4"]
+
+
+def test_the_objectives_mark_the_trade_off_set():
+    sweep = sweep_of(case(1, 1.0, 1.0), case(2, 3.0, 3.0), case(3, 2.0, 3.0))
+    lines = comparison_table(sweep, columns=["torque", "loss"], objectives=OBJECTIVES).splitlines()
+    assert lines[0] == "| torque | loss | trade-off |"
+    assert [line.endswith("| yes |") for line in lines[2:]] == [True, True, False]
+
+
+def test_a_bad_column_or_sort_is_refused():
+    sweep = sweep_of(case(1, 1.0, 1.0))
+    with pytest.raises(ValueError, match="no column 'power'"):
+        comparison_table(sweep, columns=["power"])
+    with pytest.raises(ValueError, match="cannot sort by 'power'"):
+        comparison_table(sweep, sort_by="power")
+    with pytest.raises(ValueError, match="cannot sort by 'status'"):
+        comparison_table(sweep, sort_by="status")
+
+
+def test_a_table_file_is_written_as_markdown_or_csv(tmp_path):
+    sweep = sweep_of(case(1, 1.0, 1.0), case(2, 0, 0, ok=False))
+    md = write_table(sweep, tmp_path / "table.md", sort_by="torque")
+    assert md.read_text(encoding="utf-8") == comparison_table(sweep, sort_by="torque")
+    out = write_table(sweep, tmp_path / "table.csv")
+    with open(out, newline="", encoding="utf-8") as file:
+        rows = list(csv.DictReader(file))
+    assert [row["status"] for row in rows] == ["ok", "failed"]  # the CSV keeps failed cases
+
+
+@pytest.mark.parametrize("name", ["table.txt", "missing/table.md", "."])
+def test_a_bad_table_path_is_refused(tmp_path, name):
+    with pytest.raises(ValueError):
+        write_table(sweep_of(case(1, 1.0, 1.0)), tmp_path / name)
+
+
+# The picture
+
+
+def test_the_picture_marks_the_trade_off_set():
+    sweep = sweep_of(case(1, 1.0, 1.0), case(2, 3.0, 3.0), case(3, 2.0, 3.0), case(4, 0, 0, ok=False))
+    figure = draw_trade_off(sweep, OBJECTIVES, title="turns")
+    axes = figure.axes[0]
+    beaten, front = axes.collections
+    assert beaten.get_offsets().tolist() == [[2.0, 3.0]]
+    assert front.get_offsets().tolist() == [[1.0, 1.0], [3.0, 3.0]]
+    assert axes.get_xlabel() == "torque (higher is better)"
+    assert axes.get_ylabel() == "loss (lower is better)"
+    assert axes.get_title() == "turns"
+
+
+def test_the_picture_needs_exactly_two_objectives():
+    sweep = sweep_of(case(1, 1.0, 1.0, extra=1.0))
+    with pytest.raises(ValueError, match="at least 2"):
+        draw_trade_off(sweep, {"torque": "max"})
+    with pytest.raises(ValueError, match="two objectives"):
+        draw_trade_off(sweep, {"torque": "max", "loss": "min", "extra": "max"})
+
+
+def test_the_picture_is_written(tmp_path):
+    sweep = sweep_of(case(1, 1.0, 1.0), case(2, 3.0, 3.0))
+    out = plot_trade_off(sweep, OBJECTIVES, tmp_path / "front.png")
+    assert out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+    with pytest.raises(ValueError, match="must end in"):
+        plot_trade_off(sweep, OBJECTIVES, tmp_path / "front.txt")
+
+
+# The design report
+
+
+def test_the_report_holds_the_design_the_results_and_the_units(design):
+    text = design_report(
+        design,
+        {"torque_Nm": 1.23456, "ok": True, "cogging": None},
+        units={"torque_Nm": "N m"},
+        notes=["checked at 80 C"],
+        figures=["figures/front.png"],
+    )
+    assert text.startswith("# 12-slot, 10-pole qdd_outer design\n")
+    assert "air_gap_mm = 0.5" in text
+    assert "| magnet | material = N42SH, temperature_C = 80.0 |" in text
+    assert "end_winding_overhang_mm = not set" in text
+    assert "| torque_Nm | 1.235 | N m |" in text
+    assert "| ok | yes |  |" in text
+    assert "- checked at 80 C" in text
+    assert "![front](figures/front.png)" in text
+    assert "## Warnings" not in text  # the design has none
+
+
+def test_the_title_and_no_results_are_handled(design):
+    text = design_report(design, {}, title="Reference")
+    assert text.startswith("# Reference\n")
+    assert "| (none) | | |" in text
+
+
+def test_the_report_is_short_enough_for_a_page(design):
+    text = design_report(design, {f"result_{i}": float(i) for i in range(12)})
+    assert len(text.splitlines()) < 60
+
+
+def test_the_report_file_is_written(tmp_path, design):
+    out = write_design_report(tmp_path / "report.md", design, {"torque_Nm": 2.0})
+    assert out.read_text(encoding="utf-8") == design_report(design, {"torque_Nm": 2.0})
+    with pytest.raises(ValueError, match="must end in .md"):
+        write_design_report(tmp_path / "report.pdf", design, {})
+    with pytest.raises(ValueError, match="does not exist"):
+        write_design_report(tmp_path / "nowhere" / "report.md", design, {})
+
+
+def test_a_sweep_case_can_be_reported(design):
+    sweep = sweep_of(case(1, 2.5, 1.0))
+    text = design_report(design, sweep.ok[0].results)
+    assert "| torque | 2.5 |  |" in text
+    assert "| loss | 1 |  |" in text
+
