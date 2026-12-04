@@ -18,8 +18,8 @@ torque sweep over 12 rotor angles across one cogging period. Each is run on:
 
 Times, node counts, torques and the machine they ran on are written to
 benchmarks/baseline.json, and the table that docs/benchmarks.md quotes is
-printed. Nothing else should be running while this does: it takes about
-30 minutes, most of it FEMM.
+printed. Nothing else should be running while this does: it took 15 and
+40 minutes on two runs, most of it FEMM, whose speed varies between runs.
 """
 
 from __future__ import annotations
@@ -105,7 +105,7 @@ def run_femm(femm: str, machine, geometry, materials, angles, fineness: float, f
     cases = [machine.excitation(angle, CURRENT) for angle in angles]
     script.write_text(
         femm_script(geometry, materials, cases, results, fineness=fineness, gap_points=8,
-                    rotor_angles=list(angles), timing=True),
+                    rotor_angles=list(angles), timing=True, design=machine.design),
         encoding="utf-8",
     )
     began = time.perf_counter()
