@@ -17,7 +17,23 @@ releases.
 - Batched maps: `flux_map(..., workers=N)` solves N grid points at once in separate processes. The flux map, its core loss and the efficiency map made from it are the same, to the last digit, as with one worker. On the 8-core benchmark machine a 7 by 7 map with core loss of the reference motor took 20 s with 8 workers instead of 63 s (`docs/benchmarks.md`). The GPU is not used for maps: worked out from its measured speed, it could give at most about 1.5 times on this machine.
 - `ConvergenceError` can be pickled, so it comes back whole from a worker process.
 - Reports (`polecraft.studies.report`): `trade_off` finds the cases of a sweep that no other case beats on the named objectives, each `"max"` or `"min"` (`trade_off_set` does the same for plain numbers; equal points are all kept). `comparison_table` gives the evaluated cases as a Markdown table, with chosen columns, sorting and a column marking the trade-off set, and `write_table` writes it as `.md` or `.csv`. `plot_trade_off` draws two objectives with the trade-off set joined, to `.png`, `.svg` or `.pdf`. `write_design_report` writes a one-page Markdown report of a design, its results with units, its warnings and pictures.
-- `benchmarks/femm_comparison.py` (a manual tool) and its recorded results, `benchmarks/baseline.json`, with `docs/benchmarks.md`: Pole-Craft against FEMM 4.2 on the 36-slot, 42-pole reference motor, with node counts matched. On this machine Pole-Craft's whole-machine solve was 4 to 8 times faster for one static solve and 9 to 37 times faster for a 12-angle sweep. FEMM's own times varied by up to a factor of two between runs.
+- Lamination in the design file: `steel.stator_laminated`, `steel.rotor_laminated` and `steel.rotor_stacking_factor`, beside the existing `steel.stacking_factor` (the stator's). A part marked as not laminated is solid steel. A file that does not say whether its rotor is laminated loads with a warning and a solid rotor; `rotor_laminated: true` needs `rotor_stacking_factor`. The shipped designs state all four, with stator and rotor laminated at 0.95.
+- `part_materials` (`polecraft.core.problem`) gives the models a design is solved with: each part's steel stacked with its stacking factor, the magnet at the design's temperature. `MagnetTemperatureWarning` says when a magnet has no temperature coefficient and the design is not at 20 C, so the magnet is used as given. `stacked` now exists for every steel model (BH table, formula, linear), and a stack records its factor and the solid model it came from.
+- `femm_script(..., design=...)` writes the same stacked steel and warm magnet the solver uses; a rotor stacked differently from the stator becomes a FEMM material of its own.
+- `benchmarks/femm_comparison.py` (a manual tool) and its recorded results, `benchmarks/baseline.json`, with `docs/benchmarks.md`: Pole-Craft against FEMM 4.2 on the 36-slot, 42-pole reference motor, with node counts matched. On this machine Pole-Craft's whole-machine solve was 4.4 to 5.4 times faster for one static solve and 10 to 14 times faster for a 12-angle sweep, in total time. For FEMM that includes about 3.4 s of scripted drawing and start-up; for Pole-Craft it leaves out 1.0 s of starting Python. FEMM's own times varied by a factor of two to three between runs on different days.
+
+### Changed
+
+- The design's magnet temperature and stacking factors now reach every field solve, through `build_problem`. Before, every solve used the magnet as given (20 C for a library entry) and solid steel; only the demagnetisation check warmed the magnet, and the stacking factor scaled masses only. Results change: on the 12-slot, 10-pole example (magnet at 80 C with the placeholder's -0.12 %/K, both parts at 0.95) the static torque is 5.8 % lower from the magnet temperature and 1.5 % (10 A) to 2.4 % (40 A) lower from stacking, 6.9 % to 7.6 % lower together. A magnet given at another temperature than 20 C, and a steel given as a stack, are used as they are.
+- Core loss is taken at the flux density in the sheets (the solved flux density over the stacking factor) and weighted by the stacked mass, for the stator and the rotor each with its own factor. Before, it took the solved flux density with the stacked mass, which understated the loss by about 7 % at 0.95.
+- The steel mass and rotor inertia of the mechanical study use each part's own factor.
+- `polecraft solve` stacks its stand-in steel as the design file says and takes the remanence given with `--remanence` as that at the design's magnet temperature; it prints both.
+- `examples/magnet_temperature.py` sets the design's magnet temperature instead of warming the magnet by hand. The examples with a stand-in magnet now show the `MagnetTemperatureWarning`.
+- The FEMM reference results in `tests/data/femm/` were made again with the stacked steel.
+
+### Removed
+
+- The `stacking_factor` argument of `core_loss`, `core_loss_of_run`, `operating_point` and `flux_map`: the factors come from the design file.
 
 ## [0.0.5] - 2026-11-26
 
@@ -131,7 +147,9 @@ numbers show how the tool behaves, not how a motor performs.
   1000 Hz and warn outside it.
 - Copper loss uses the DC resistance, with no skin or proximity effect.
 - The cogging torque of the 36-slot, 42-pole motors still does not settle
-  with the mesh, so it is an order of magnitude only.
+  with the mesh, so it is an order of magnitude only. Its check against
+  FEMM now compares the timing only, since stacking the steel moved both
+  programs' sizes by up to 22 % with no trend.
 - The limits of 0.0.4 still hold where this list does not replace them: the
   studies are run from Python, the model is 2D, outer-rotor surface-magnet
   motors only, and solving needs the optional Gmsh package.

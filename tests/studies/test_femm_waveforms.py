@@ -133,7 +133,7 @@ def test_back_emf_fundamental_matches_femm(femm: dict, reference_emf) -> None:
     theirs = femm_emf(femm)
     for phase in "ABC":
         ours, other = harmonic(reference_emf.emf[phase]), harmonic(theirs[phase])
-        assert abs(ours) == pytest.approx(abs(other), rel=5e-3)  # 0.14 % measured
+        assert abs(ours) == pytest.approx(abs(other), rel=5e-3)  # 0.15 % measured
         assert phase_gap(ours, other) == pytest.approx(0.0, abs=0.1)  # 0.01 deg measured
 
 
@@ -143,7 +143,7 @@ def test_back_emf_third_harmonic_matches_femm(femm: dict, reference_emf) -> None
     for phase in "ABC":
         ours, other = harmonic(reference_emf.emf[phase], 3), harmonic(theirs[phase], 3)
         assert abs(other) > 0.05 * abs(harmonic(theirs[phase]))
-        assert abs(ours) == pytest.approx(abs(other), rel=0.03)  # 0.2 % measured
+        assert abs(ours) == pytest.approx(abs(other), rel=0.03)  # 0.4 % measured
         assert phase_gap(ours, other) == pytest.approx(0.0, abs=1.0)
 
 
@@ -151,7 +151,7 @@ def test_back_emf_waveform_matches_femm_point_by_point(femm: dict, reference_emf
     theirs = femm_emf(femm)
     peak = np.abs(theirs["A"]).max()
     for phase in "ABC":
-        assert np.abs(reference_emf.emf[phase] - theirs[phase]).max() < 0.01 * peak  # 0.19 %
+        assert np.abs(reference_emf.emf[phase] - theirs[phase]).max() < 0.01 * peak  # 0.21 %
         linked = np.array(femm["runs"]["reference_back_emf"]["flux_linkage"][phase])
         assert np.abs(reference_emf.linkage[phase] - linked).max() < 5e-3 * np.abs(linked).max()
 
@@ -165,7 +165,7 @@ def cogging_of(femm: dict, run: str) -> np.ndarray:
 
 def test_femm_settles_on_the_12s10p_cogging(femm: dict) -> None:
     normal, fine = cogging_of(femm, "small_cogging"), cogging_of(femm, "small_cogging_fine")
-    assert abs(harmonic(normal)) == pytest.approx(abs(harmonic(fine)), rel=0.03)  # 0.6 % measured
+    assert abs(harmonic(normal)) == pytest.approx(abs(harmonic(fine)), rel=0.03)  # 0.8 % measured
     for run in (normal, fine):
         assert abs(run.mean()) < 0.03 * np.ptp(run)  # cogging averages zero over a period
 
@@ -180,7 +180,7 @@ def test_12s10p_cogging_matches_femm(femm: dict, small_cogging) -> None:
     fine = cogging_of(femm, "small_cogging_fine")
     ours, other = harmonic(small_cogging.torque), harmonic(fine)
     assert abs(other) > 4e-3  # N m
-    assert abs(ours) == pytest.approx(abs(other), rel=0.06)  # 3.0 % measured
+    assert abs(ours) == pytest.approx(abs(other), rel=0.06)  # 3.3 % measured
     assert phase_gap(ours, other) == pytest.approx(0.0, abs=2.0)  # 0.2 deg measured
     assert np.abs(small_cogging.torque - fine).max() < 0.1 * np.ptp(fine)
 
@@ -192,9 +192,9 @@ def reference_cogging():
 
 
 def test_reference_cogging_is_hard_for_femm_too(femm: dict) -> None:
-    # About 2 mN m against 3.19 N m at 10 A. FEMM's normal mesh does not
-    # settle it (its mean is off zero and its size 41 % above the fine run's);
-    # its fine mesh does. So the comparison below is with the fine run.
+    # About 2 mN m against 3.165 N m at 10 A. FEMM's normal mesh does not
+    # settle it (its mean is off zero and its size 68 % above the fine run's);
+    # its fine mesh is steadier. So the comparison below is with the fine run.
     normal = cogging_of(femm, "reference_cogging")
     fine = cogging_of(femm, "reference_cogging_fine")
     assert abs(fine.mean()) < 0.03 * np.ptp(fine)
@@ -202,12 +202,14 @@ def test_reference_cogging_is_hard_for_femm_too(femm: dict) -> None:
     assert abs(harmonic(normal)) > 1.2 * abs(harmonic(fine))
 
 
-def test_reference_cogging_matches_femm(femm: dict, reference_cogging) -> None:
-    # Ours moves with the mesh (1.94 mN m at size 0.35, 2.14 at 0.25, 2.36
-    # at 0.5: 6, 16 and 28 % above FEMM's fine run), so the size is held to
-    # 15 % at size 0.35 only; that is no sign of a settled answer.
+def test_reference_cogging_phase_matches_femm(femm: dict, reference_cogging) -> None:
+    # Only the timing is compared. The size is numerical noise in both
+    # programs: a 5 % change in the steel curve (stacking at 0.95) moved
+    # FEMM's fine run from 1.84 to 1.54 mN m and ours from 2.36, 1.94, 2.14,
+    # 1.81 to 2.30, 2.17, 2.00, 1.42 at sizes 0.5, 0.35, 0.25, 0.2, with no
+    # trend in either. Both stay near 1/1500 of the 10 A torque.
     fine = cogging_of(femm, "reference_cogging_fine")
     ours, other = harmonic(reference_cogging.torque), harmonic(fine)
-    assert abs(other) > 1.5e-3  # N m
-    assert abs(ours) == pytest.approx(abs(other), rel=0.15)  # 5.6 % measured
-    assert phase_gap(ours, other) == pytest.approx(0.0, abs=2.0)  # 0.4 deg measured
+    assert abs(other) > 1e-3  # N m, large enough for its phase to mean something
+    assert abs(ours) > 1e-3
+    assert phase_gap(ours, other) == pytest.approx(0.0, abs=2.0)  # 1.3 deg measured

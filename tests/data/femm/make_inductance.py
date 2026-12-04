@@ -93,7 +93,10 @@ def main() -> None:
                 script = folder / f"{run}_{case}.lua"
                 currents = machine.excitation(0.0, current, advance)
                 script.write_text(
-                    femm_script(geometry, materials, [currents], results, fineness=fineness, gap_points=8),
+                    femm_script(
+                        geometry, materials, [currents], results, fineness=fineness, gap_points=8,
+                        design=machine.design,
+                    ),
                     encoding="utf-8",
                 )
                 reference["runs"][run]["cases"][case] = {

@@ -95,6 +95,12 @@ def test_knee_and_remanence_at_temperature(abused: Demagnetisation) -> None:
     assert np.array_equal(abused.beyond, abused.flux_density < abused.knee_flux_density - 1e-12)
 
 
+def test_the_solve_uses_the_remanence_the_check_reports(abused: Demagnetisation) -> None:
+    for step in abused.run.steps:
+        strength = np.linalg.norm(step.problem.remanence[abused.triangles], axis=1)
+        assert strength == pytest.approx(abused.remanence, rel=1e-12)
+
+
 def test_d_current_demagnetises_more_than_q_current(small: dict, rated: Demagnetisation) -> None:
     along_d = check(small, 10.0, D_AXIS)
     none = check(small, 0.0)

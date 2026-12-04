@@ -301,6 +301,37 @@ def test_the_steel_curve_is_the_table_of_the_material_file_point_for_point(
     assert [row[2] for row in points] == list(curve.h)
 
 
+def test_with_the_design_femm_gets_the_stacked_steel_and_the_warm_magnet(
+    machine, geometry, cases
+) -> None:
+    import dataclasses
+
+    from polecraft.core.problem import part_materials
+
+    steel = load_material("generic_35A_placeholder")
+    magnet = Magnet(remanence=BR, relative_permeability=MU_R, remanence_coefficient=-0.0012)
+    materials = {"M270-35A": steel, "N42SH": magnet}
+    design = machine.design  # stator and rotor laminated at 0.95, magnet at 80 C
+    text = femm_script(geometry, materials, cases, "r.txt", gap_points=8, design=design)
+    stack = steel.stacked(0.95)
+    points = calls(text, "mi_addbhpoint")
+    assert [row[1] for row in points] == list(stack.b)  # the solver's stacked curve, point for point
+    assert [row[2] for row in points] == list(stack.h)
+    assert {row[0] for row in points} == {"M270-35A"}  # stator and rotor share the one stack
+    warm = part_materials(design, materials).rotor["N42SH"]
+    coercivity = {row[0]: row[3] for row in calls(text, "mi_addmaterial")}["N42SH"]
+    assert coercivity == pytest.approx(warm.remanence / (MU_R * 4e-7 * math.pi), rel=1e-12)
+    # A rotor stacked differently from the stator is a FEMM material of its own.
+    other = dataclasses.replace(design, steel=dataclasses.replace(design.steel, rotor_laminated=False))
+    text = femm_script(geometry, materials, cases, "r.txt", gap_points=8, design=other)
+    names = {row[0] for row in calls(text, "mi_addbhpoint")}
+    assert names == {"M270-35A", "M270-35A (rotor)"}
+    rotor_points = [row for row in calls(text, "mi_addbhpoint") if row[0] == "M270-35A (rotor)"]
+    assert [row[1] for row in rotor_points] == list(steel.b)
+    used = {label["material"] for region, label in zip(geometry.regions, labels(text)) if region.kind == "steel"}
+    assert used == {"M270-35A", "M270-35A (rotor)"}
+
+
 def test_the_magnet_has_the_remanence_and_permeability_of_its_model(script: str) -> None:
     by_name = {row[0]: row for row in calls(script, "mi_addmaterial")}
     assert sorted(by_name) == ["M270-35A", "N42SH", "air", "copper"]

@@ -85,13 +85,14 @@ def test_stator_field_closes_after_the_cycle(no_load: CoreLoss) -> None:
 def test_only_steel_is_counted_and_all_of_it(small: dict, no_load: CoreLoss) -> None:
     problem = no_load.run.steps[0].problem
     steel = np.flatnonzero(
-        np.array([problem.materials[n] is STEEL for n in problem.triangle_material])
+        np.array([getattr(problem.materials[n], "solid", None) is STEEL for n in problem.triangle_material])
     )
     assert np.array_equal(no_load.triangles, steel)
     design = small["machine"].design
     geometry = small["machine"].build_geometry(full=True)
     area = sum(region.area() for region in geometry.regions if region.material == "M270-35A")
-    expected = area * design.axial.stack_length_mm * 1e-3 * design.steel.stacking_factor * 7650.0
+    # Stator and rotor are both laminated at 0.95 in this design.
+    expected = area * design.axial.stack_length_mm * 1e-3 * design.steel.stator_factor * 7650.0
     # Meshed arcs are chords, so the meshed steel is a little short of the exact area.
     assert no_load.mass.sum() == pytest.approx(expected, rel=5e-3)
 
@@ -167,6 +168,7 @@ def test_rotor_loss_from_one_cycle_matches_its_whole_period(small: dict) -> None
     )
     turning = one.triangles[one.turning]
     field, _ = material_flux_density([(s.problem, s.solution) for s in long.steps], turning)
+    field = field / small["machine"].design.steel.rotor_factor  # in the rotor's sheets
     _, eddy, excess = core_loss_density(field, cycles / FREQUENCY, FIT, periodic=False)
     mass = one.mass[one.turning]
     for whole, cycle_only in ((eddy, one.eddy_density), (excess, one.excess_density)):
@@ -249,10 +251,42 @@ def test_coefficients_given_by_hand_are_used(small: dict) -> None:
     assert not result.beyond_fit.any()
 
 
-def test_stacking_factor_scales_the_mass(small: dict) -> None:
-    design = run(small, points=8)
-    solid = run(small, points=8, stacking_factor=1.0)
-    assert design.total == pytest.approx(0.95 * solid.total)
+def test_the_loss_is_taken_at_the_flux_density_in_the_sheets(loaded: CoreLoss) -> None:
+    # The solve gives B averaged over the stack; the sheets carry B / k.
+    still = ~loaded.turning
+    steps = [(step.problem, step.solution) for step in loaded.run.steps]
+    field, _ = material_flux_density(steps, loaded.triangles[still])
+    expected = core_loss_density(field[:-1] / 0.95, 1.0 / FREQUENCY, FIT)
+    assert loaded.hysteresis_density[still] == pytest.approx(expected[0], rel=1e-12)
+    assert loaded.eddy_density[still] == pytest.approx(expected[1], rel=1e-12)
+    assert loaded.excess_density[still] == pytest.approx(expected[2], rel=1e-12)
+    assert loaded.peak[still] == pytest.approx(np.hypot(field[..., 0], field[..., 1]).max(axis=0) / 0.95)
+
+
+def _with_steel(motor: dict, **fields: object) -> dict:
+    import dataclasses
+
+    from polecraft.machines import machine_for
+
+    design = motor["machine"].design
+    design = dataclasses.replace(design, steel=dataclasses.replace(design.steel, **fields))
+    return {"machine": machine_for(design), "mesh": motor["mesh"]}
+
+
+def test_a_solid_rotor_counts_its_whole_mass(small: dict) -> None:
+    stacked = run(small, points=8)
+    solid = run(_with_steel(small, rotor_laminated=False), points=8)
+    rotor = stacked.turning
+    assert solid.mass[rotor].sum() == pytest.approx(stacked.mass[rotor].sum() / 0.95, rel=1e-12)
+    assert solid.mass[~rotor].sum() == pytest.approx(stacked.mass[~rotor].sum(), rel=1e-12)
+
+
+def test_stacked_steel_loses_more_per_kilogram_than_solid(small: dict) -> None:
+    stacked = run(small, points=8)
+    solid = run(_with_steel(small, stator_laminated=False, rotor_laminated=False), points=8)
+    assert stacked.mass.sum() == pytest.approx(0.95 * solid.mass.sum(), rel=1e-12)
+    per_kilogram = stacked.total / stacked.mass.sum(), solid.total / solid.mass.sum()
+    assert per_kilogram[0] > per_kilogram[1]
 
 
 def test_timing_report_includes_the_loss_step(no_load: CoreLoss) -> None:
@@ -266,8 +300,6 @@ def test_timing_report_includes_the_loss_step(no_load: CoreLoss) -> None:
         ({"speed": 0.0}, "speed"),
         ({"speed": math.inf}, "speed"),
         ({"points": 7}, "points"),
-        ({"stacking_factor": 0.0}, "stacking factor"),
-        ({"stacking_factor": 1.2}, "stacking factor"),
         ({"current": math.nan}, "finite"),
     ],
 )

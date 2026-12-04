@@ -44,3 +44,4 @@ steel:
   stator: M250-35A
   rotor: S235
   stacking_factor: 0.97
+  rotor_laminated: false

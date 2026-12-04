@@ -30,12 +30,16 @@ What the numbers are, and are not:
   alternating field. Stamping, stress from a press fit and turning fields
   raise the loss of a built machine above that, commonly by a few tens of
   percent, and no factor for it is applied.
-- All steel is taken as laminated from the same sheet. A solid rotor yoke
-  carries eddy currents this model does not have, and would lose more.
+- Each part's steel is a stack with the stacking factor the design file
+  gives it. The field is solved with the stack's curve, so it gives the
+  flux density averaged over the stack; the sheets carry that divided by
+  the factor, and the loss per kilogram is taken at the sheets' flux
+  density. The mass is the section times the stack length times the
+  factor times the density.
+- A part the design file marks as not laminated is solid steel (factor 1),
+  but it is still given the sheet's loss coefficients. A solid yoke carries
+  eddy currents this model does not have, and would lose more.
 - Eddy currents in the magnets and in the winding are not included.
-- The field is that of the solid 2D section. The mass is the section times
-  the stack length times the stacking factor times the density; the flux
-  density in the sheets is not raised for the stacking factor.
 - No reaction of the eddy currents on the field: right while the sheet is
   thin against the skin depth, which the fitted frequency range reflects.
 """
@@ -190,7 +194,6 @@ def core_loss(
     current: float = 0.0,
     advance: float = 0.0,
     points: int = 48,
-    stacking_factor: float | None = None,
     coefficients: Mapping[str, CoreLossCoefficients] | None = None,
     solver: str | None = None,
 ) -> CoreLoss:
@@ -207,9 +210,8 @@ def core_loss(
     for a grade.
 
     The field is solved at ``points`` rotor angles in the cycle and once
-    more at its end, each solve starting from the one before.
-    ``stacking_factor`` is the part of the stack length that is steel; left
-    out, it is the design's. ``solver`` is as for ``solve``.
+    more at its end, each solve starting from the one before. The stacking
+    factor of each part is the design file's. ``solver`` is as for ``solve``.
 
     Warns with ``LossRangeWarning`` where the electrical frequency is
     outside the range the coefficients were fitted over.
@@ -223,10 +225,6 @@ def core_loss(
         raise ValueError("current and advance must be finite numbers")
     if points < 8:
         raise ValueError(f"points must be at least 8 a cycle, not {points}")
-    if stacking_factor is None:
-        stacking_factor = machine.design.steel.stacking_factor
-    if not (math.isfinite(stacking_factor) and 0.0 < stacking_factor <= 1.0):
-        raise ValueError(f"stacking factor must be above 0 and at most 1, not {stacking_factor}")
     layout = machine.symmetry()
     pole_pairs = layout.poles * layout.periods // 2
     cycle = 2.0 * math.pi / pole_pairs  # mechanical radians
@@ -239,11 +237,15 @@ def core_loss(
     )
     started = time.perf_counter()
     result = core_loss_of_run(
-        run, materials, losses, speed, pole_pairs, stacking_factor, coefficients, current, advance
+        run, materials, losses, speed, pole_pairs, coefficients, current, advance
     )
     run.timings.add("core loss", time.perf_counter() - started)
     result._warn_outside_fit()
     return result
+
+
+def _same(model: object, given: object) -> bool:
+    return model is not None and (model is given or model == given)
 
 
 def core_loss_of_run(
@@ -252,7 +254,6 @@ def core_loss_of_run(
     losses: Mapping[str, CoreLossData],
     speed: float,
     pole_pairs: int,
-    stacking_factor: float,
     coefficients: Mapping[str, CoreLossCoefficients] | None = None,
     current: float = 0.0,
     advance: float = 0.0,
@@ -280,30 +281,41 @@ def core_loss_of_run(
     for name, data in losses.items():
         if name not in materials:
             raise ValueError(f"no material model for '{name}', which has loss data")
-        found = [n for n, model in enumerate(first.materials) if model is materials[name]]
+        given = materials[name]
+        # The solve may use the grade as a stack, made from the model given.
+        found = [
+            n
+            for n, model in enumerate(first.materials)
+            if _same(model, given) or _same(getattr(model, "solid", None), given)
+        ]
         if not found:
             raise ValueError(f"'{name}' has loss data but is not a material of this machine")
-        if found[0] in used:
-            if used[found[0]] is not data:
-                raise ValueError(
-                    f"'{name}' shares its material model with another grade but not its loss data"
-                )
-            continue
-        used[found[0]] = data
-        fit = (coefficients or {}).get(name) or data.fit()
-        if fit.frequency_range is not None:
-            fitted.append(fit.frequency_range)
-        triangles = np.flatnonzero(first.triangle_material == found[0])
-        field, turn = material_flux_density(steps, triangles)
-        turning = np.abs(turn).max(axis=0) > TURNED
-        terms = np.zeros((3, triangles.size))
-        # Steel that stands still closes its cycle: the last angle repeats the first.
-        terms[:, ~turning] = core_loss_density(field[:-1, ~turning], duration, fit)
-        terms[:, turning] = core_loss_density(field[:, turning], duration, fit, periodic=False)
-        peak = np.hypot(field[..., 0], field[..., 1]).max(axis=0)
-        limit = math.inf if fit.max_polarisation is None else fit.max_polarisation
-        mass = area[triangles] * first.depth * first.repeats * stacking_factor * data.density
-        parts.append((triangles, mass, turning, peak, peak > limit, *terms))
+        fit = None
+        for number in found:
+            if number in used:
+                if used[number] is not data:
+                    raise ValueError(
+                        f"'{name}' shares its material model with another grade but not its loss data"
+                    )
+                continue
+            used[number] = data
+            if fit is None:
+                fit = (coefficients or {}).get(name) or data.fit()
+                if fit.frequency_range is not None:
+                    fitted.append(fit.frequency_range)
+            factor = float(getattr(first.materials[number], "stacking", 1.0))
+            triangles = np.flatnonzero(first.triangle_material == number)
+            field, turn = material_flux_density(steps, triangles)
+            field = field / factor  # in the sheets, not averaged over the stack
+            turning = np.abs(turn).max(axis=0) > TURNED
+            terms = np.zeros((3, triangles.size))
+            # Steel that stands still closes its cycle: the last angle repeats the first.
+            terms[:, ~turning] = core_loss_density(field[:-1, ~turning], duration, fit)
+            terms[:, turning] = core_loss_density(field[:, turning], duration, fit, periodic=False)
+            peak = np.hypot(field[..., 0], field[..., 1]).max(axis=0)
+            limit = math.inf if fit.max_polarisation is None else fit.max_polarisation
+            mass = area[triangles] * first.depth * first.repeats * factor * data.density
+            parts.append((triangles, mass, turning, peak, peak > limit, *terms))
     if not parts:
         raise ValueError("give the loss data of at least one steel")
     joined = [np.concatenate(column) for column in zip(*parts)]

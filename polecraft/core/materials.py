@@ -14,7 +14,7 @@ from __future__ import annotations
 import dataclasses
 import math
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib import resources
 from typing import Protocol
 
@@ -33,6 +33,14 @@ MU0 = 4e-7 * math.pi
 # Temperature in degrees Celsius at which library data for magnets is given.
 REFERENCE_TEMPERATURE = 20.0
 ABSOLUTE_ZERO = -273.15  # degrees Celsius
+
+
+def _check_stacking(model: object, factor: float) -> None:
+    """Refuse a factor out of range, or a model that is a stack already."""
+    if not (math.isfinite(factor) and 0.0 < factor <= 1.0):
+        raise ValueError(f"stacking factor must be above 0 and at most 1, not {factor}")
+    if getattr(model, "stacking", 1.0) != 1.0:
+        raise ValueError(f"this steel is a stack with factor {model.stacking:g} already")  # type: ignore[attr-defined]
 
 
 class Material(Protocol):
@@ -54,11 +62,19 @@ class LinearMaterial:
     """A material with constant permeability: air, copper, a magnet's recoil line."""
 
     relative_permeability: float = 1.0
+    stacking: float = 1.0  # stacking factor this model was made with; 1 is solid
+    solid: LinearMaterial | None = field(default=None, compare=False, repr=False)  # before stacking
 
     def __post_init__(self) -> None:
         mu_r = self.relative_permeability
         if not (math.isfinite(mu_r) and mu_r > 0.0):
             raise ValueError(f"relative permeability must be a positive number, not {mu_r}")
+
+    def stacked(self, factor: float) -> LinearMaterial:
+        """The material as a lamination stack: mu_r becomes k mu_r + 1 - k (see ``BHCurve.stacked``)."""
+        _check_stacking(self, factor)
+        mu_r = factor * self.relative_permeability + 1.0 - factor
+        return LinearMaterial(mu_r, stacking=factor, solid=self)
 
     @property
     def linear(self) -> bool:
@@ -239,11 +255,22 @@ class FrohlichSteel:
 
     saturation: float  # Js in tesla
     half_field: float  # a in A/m
+    stacking: float = 1.0  # stacking factor this model was made with; 1 is solid
+    solid: FrohlichSteel | None = field(default=None, compare=False, repr=False)  # before stacking
 
     def __post_init__(self) -> None:
         for name, value in (("saturation", self.saturation), ("half_field", self.half_field)):
             if not (math.isfinite(value) and value > 0.0):
                 raise ValueError(f"{name} must be a positive number, not {value}")
+
+    def stacked(self, factor: float) -> FrohlichSteel:
+        """The steel as a lamination stack (see ``BHCurve.stacked``).
+
+        k (mu0 H + Js H / (a + H)) + (1 - k) mu0 H = mu0 H + k Js H / (a + H):
+        the same law with saturation k Js.
+        """
+        _check_stacking(self, factor)
+        return FrohlichSteel(factor * self.saturation, self.half_field, stacking=factor, solid=self)
 
     @property
     def linear(self) -> bool:
@@ -333,6 +360,8 @@ class BHCurve:
         self.b = np.array(b, dtype=float)
         self.h = np.array(h, dtype=float)
         _check_table(self.b, self.h)
+        self.stacking = 1.0  # stacking factor this curve was made with; 1 is solid
+        self.solid: BHCurve | None = None  # the curve before stacking
 
         width = np.diff(self.b)
         secant = np.diff(self.h) / width
@@ -381,12 +410,16 @@ class BHCurve:
 
         Across the laminations the steel and the gaps between them carry the
         same H side by side, so B = factor B_steel + (1 - factor) mu0 H, and
-        the polarisation, saturation included, scales by the factor.
+        the polarisation, saturation included, scales by the factor. B of the
+        stack is the mean over the stack length; the sheets themselves carry
+        B / factor. The result records the factor in ``stacking`` and this
+        curve in ``solid``, and cannot be stacked again.
         """
-        if not (math.isfinite(factor) and 0.0 < factor <= 1.0):
-            raise ValueError(f"stacking factor must be above 0 and at most 1, not {factor}")
+        _check_stacking(self, factor)
         saturation = None if self.saturation is None else factor * self.saturation
-        return BHCurve(factor * self.b + (1.0 - factor) * MU0 * self.h, self.h, saturation)
+        stack = BHCurve(factor * self.b + (1.0 - factor) * MU0 * self.h, self.h, saturation)
+        stack.stacking, stack.solid = factor, self
+        return stack
 
     @property
     def linear(self) -> bool:

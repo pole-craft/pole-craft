@@ -107,7 +107,6 @@ def operating_point(
     timings: Timings | None = None,
     losses: Mapping[str, CoreLossData] | None = None,
     coefficients: Mapping[str, CoreLossCoefficients] | None = None,
-    stacking_factor: float | None = None,
 ) -> OperatingPoint:
     """Solve one operating point: means over ``points`` rotor angles of a cycle.
 
@@ -116,8 +115,8 @@ def operating_point(
     ``build_problem``, ``solver`` as for ``solve``; the time taken is added
     to ``timings`` if one is given.
 
-    With ``losses`` (and optionally ``coefficients`` and
-    ``stacking_factor``, all as for ``core_loss``) the core loss is found
+    With ``losses`` (and optionally ``coefficients``, both as for
+    ``core_loss``) the core loss is found
     too, which takes one more solve at the end of the cycle and at least 8
     points.
     """
@@ -149,11 +148,7 @@ def operating_point(
     )
     parts: dict[str, object] = {}
     if losses:
-        if stacking_factor is None:
-            stacking_factor = machine.design.steel.stacking_factor
-        loss = core_loss_of_run(
-            run, materials, losses, 1.0, pole_pairs, stacking_factor, coefficients, size, advance
-        )
+        loss = core_loss_of_run(run, materials, losses, 1.0, pole_pairs, coefficients, size, advance)
         parts = {
             "hysteresis": loss.hysteresis,
             "eddy": loss.eddy,
@@ -332,7 +327,6 @@ def flux_map(
     solver: str | None = None,
     losses: Mapping[str, CoreLossData] | None = None,
     coefficients: Mapping[str, CoreLossCoefficients] | None = None,
-    stacking_factor: float | None = None,
     workers: int | None = 1,
 ) -> FluxMap:
     """Map the flux linkages and torque of a machine over d and q current.
@@ -348,8 +342,8 @@ def flux_map(
     Grid points closer together give closer interpolation; where the steel
     saturates the values bend most.
 
-    With ``losses`` the map holds the core loss too; ``losses``,
-    ``coefficients`` and ``stacking_factor`` are as for ``core_loss``, and
+    With ``losses`` the map holds the core loss too; ``losses`` and
+    ``coefficients`` are as for ``core_loss``, and
     the coefficients are fitted once for the whole map.
 
     ``workers`` is how many grid points are solved at once, each in its own
@@ -379,7 +373,7 @@ def flux_map(
     grid = [(row, column) for row in range(d_axis.size) for column in range(q_axis.size)]
     settings = {
         "machine": machine, "mesh": mesh, "materials": materials, "points": points, "solver": solver,
-        "losses": losses, "coefficients": coefficients, "stacking_factor": stacking_factor,
+        "losses": losses, "coefficients": coefficients,
     }
 
     def place(row: int, column: int, point: OperatingPoint) -> None:
@@ -433,8 +427,7 @@ def flux_map(
 def _solve_point(settings: Mapping[str, object], i_d: float, i_q: float, timings: Timings) -> OperatingPoint:
     return operating_point(
         settings["machine"], settings["mesh"], settings["materials"], float(i_d), float(i_q),
-        settings["points"], settings["solver"], timings, settings["losses"],
-        settings["coefficients"], settings["stacking_factor"],
+        settings["points"], settings["solver"], timings, settings["losses"], settings["coefficients"],
     )
 
 

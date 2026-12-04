@@ -253,7 +253,12 @@ def test_solve_command_names_the_stand_in_materials(
     lines = out.splitlines()
     start = lines.index(f"  {STAND_INS}")
     assert lines[start + 1] == "    steel M270-35A: generic_35A_placeholder, a curve from a formula"
-    assert lines[start + 2] == "    magnet N42SH: remanence 1.2 T, relative permeability 1.05"
+    assert lines[start + 2] == (
+        "    magnet N42SH: remanence 1.2 T, relative permeability 1.05, taken as at the design's 80 C"
+    )
+    assert lines[start + 3] == (
+        "    lamination: stator stacking factor 0.95, rotor stacking factor 0.95, as the design file says"
+    )
     assert "show how the tool behaves, not how this motor performs" in out
     assert "2D, no end effects" in out
 
@@ -430,7 +435,26 @@ def test_stator_and_rotor_may_be_of_different_steels(
     out = solve_output(capsys, str(design), "--current", "10", "-o", str(tmp_path / "f.png"))
     assert "    steel M270-35A: generic_35A_placeholder, a curve from a formula" in out
     assert "    steel OtherSteel: generic_35A_placeholder, a curve from a formula" in out
-    assert value(out, "torque:") == pytest.approx(3.187, abs=2e-3)
+    assert value(out, "torque:") == pytest.approx(3.165, abs=2e-3)
+
+
+def test_the_solve_command_follows_the_lamination_in_the_design(
+    needs_gmsh: None, reference: Path, tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    text = reference.read_text(encoding="utf-8")
+    assert "  stator_laminated: true" in text and "  rotor_laminated: true" in text
+    design = tmp_path / "solid.yaml"
+    design.write_text(
+        text.replace("  stator_laminated: true", "  stator_laminated: false").replace(
+            "  rotor_laminated: true", "  rotor_laminated: false"
+        ),
+        encoding="utf-8",
+    )
+    stacked = solve_output(capsys, str(reference), "--current", "10", "-o", str(tmp_path / "a.png"))
+    solid = solve_output(capsys, str(design), "--current", "10", "-o", str(tmp_path / "b.png"))
+    assert "    lamination: stator solid, rotor solid, as the design file says" in solid
+    # Solid steel carries flux more easily, so it gives a little more torque.
+    assert value(solid, "torque:") > value(stacked, "torque:")
 
 
 def test_a_magnet_named_like_a_steel_is_refused(
@@ -731,7 +755,7 @@ def test_mesh_command_prints_warnings_and_carries_on(
     needs_gmsh: None, reference: Path, tmp_path: Path, capsys: pytest.CaptureFixture
 ) -> None:
     text = reference.read_text(encoding="utf-8").replace(
-        "stacking_factor: 0.95", "stacking_factor: 0.85"
+        "\n  stacking_factor: 0.95", "\n  stacking_factor: 0.85"
     )
     design = tmp_path / "low_stacking.yaml"
     design.write_text(text, encoding="utf-8")

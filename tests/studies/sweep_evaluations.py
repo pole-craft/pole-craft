@@ -37,8 +37,11 @@ def field(design):
     from polecraft.machines import machine_for
 
     # Placeholder magnets, not datasheet grades: only their order matters here.
-    grades = {"N42SH": Magnet(remanence=1.2, relative_permeability=1.05),
-              "N52": Magnet(remanence=1.4, relative_permeability=1.05)}
+    # Both are given at 20 C; the solve takes them to the design's temperature.
+    grades = {
+        "N42SH": Magnet(remanence=1.2, relative_permeability=1.05, remanence_coefficient=-0.0012),
+        "N52": Magnet(remanence=1.4, relative_permeability=1.05, remanence_coefficient=-0.0012),
+    }
     machine = machine_for(design)
     mesh = build_mesh(machine.build_geometry(), size=FIELD_MESH_SIZE)
     materials = {design.steel.stator: load_material("generic_35A_placeholder"),

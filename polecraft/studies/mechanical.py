@@ -11,7 +11,8 @@ the materials; no field is solved.
   the axis. A QDD motor's rotor is usually the larger part of what the
   gearbox sees, but anything fixed to it (a shaft, a hub, an encoder disc)
   adds to it and is not counted.
-- Steel is taken as a stack of laminations with the design's stacking factor.
+- Each part's steel is a stack with its stacking factor from the design file
+  (1 for a part the file marks as not laminated).
   Magnets run the stack length plus the design's overhang at each end.
 - The motor constant is the torque a motor gives per square root of the
   copper loss, Km = T / sqrt(P) in N m / sqrt(W). Two windings of the same
@@ -132,7 +133,7 @@ def mechanical(
     design = machine.design
     geometry = machine.build_geometry(full=True)
     stack = geometry.stack_length
-    factor = design.steel.stacking_factor
+    factors = {False: design.steel.stator_factor, True: design.steel.rotor_factor}
     magnet_length = stack + 2.0 * design.axial.magnet_overhang_mm * 1e-3
     magnet_density = None
     totals = {"stator": 0.0, "rotor": 0.0, "magnet": 0.0}
@@ -140,7 +141,7 @@ def mechanical(
     for turning, regions in ((False, geometry.stator), (True, geometry.rotor)):
         for region in regions:
             if region.kind == "steel":
-                length, density = stack * factor, _steel_density(region.material, densities)
+                length, density = stack * factors[turning], _steel_density(region.material, densities)
                 totals["rotor" if turning else "stator"] += region.area() * length * density
             elif region.kind == "magnet":
                 if magnet_density is None:

@@ -72,4 +72,7 @@ winding:
 steel:
   stator: generic_35A_placeholder
   rotor: generic_35A_placeholder
+  stator_laminated: true
   stacking_factor: 0.95           # estimate
+  rotor_laminated: true           # estimate
+  rotor_stacking_factor: 0.95     # estimate

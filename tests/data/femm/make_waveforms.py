@@ -122,6 +122,7 @@ def main() -> None:
                         fineness=fineness,
                         gap_points=8,
                         rotor_angles=part,
+                        design=design,
                     ),
                     encoding="utf-8",
                 )

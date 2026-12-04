@@ -324,6 +324,19 @@ def test_a_sweep_of_magnet_grade_against_wire_size_with_a_field_solve(base, eval
         assert thin["torque"] == pytest.approx(thick["torque"], rel=1e-9)
 
 
+@pytest.mark.parametrize(
+    ("path", "values"),
+    [("magnet.temperature_C", [20.0, 100.0]), ("steel.stator_laminated", [False, True]),
+     ("steel.stacking_factor", [0.97, 0.9])],
+)
+def test_magnet_temperature_and_lamination_reach_the_field(base, evaluations, path, values) -> None:
+    pytest.importorskip("gmsh", reason="meshing needs the optional Gmsh package")
+    sweep = run_sweep(base, {path: values}, evaluations.field)
+    first, second = (case.results["torque"] for case in sweep.cases)
+    # A hotter magnet, a laminated stator or a thinner stack of steel each give less torque.
+    assert 0.0 < second < first
+
+
 # In parallel
 
 

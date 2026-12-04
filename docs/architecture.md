@@ -59,7 +59,8 @@ results
    two cut edges of a slice, and whether the field repeats there
    unchanged or with its sign reversed. `rotate` in
    `polecraft/core/motion.py` turns the rotor of a mesh.
-4. `build_problem` in `polecraft/core/problem.py` puts a material, a current
+4. `build_problem` in `polecraft/core/problem.py` puts a material (steel
+   stacked, magnet at temperature, per the design file), a current
    density and a magnetisation on every triangle, and fixes the potential
    on the inner and outer surface. The material models are in
    `polecraft/core/materials.py`.
@@ -95,9 +96,8 @@ works with regions, materials, coils and magnets only.
   BH table or a formula, and magnets. Material files are in
   `polecraft/data/materials/`, one per steel, magnet or conductor;
   M270-35A, with loss data, is from a maker's brochure.
-- `polecraft/core/problem.py`: the `Problem` the solver is given. It can be
-  built for a machine, or by hand from arrays, which is how the solver is
-  tested. It also says where the windings and the air gap are, for the
+- `polecraft/core/problem.py`: the `Problem` the solver is given, built for
+  a machine or by hand for solver tests. It also says where the windings and the air gap are, for the
   results.
 - `polecraft/core/solver.py`: the field solve. It takes a `Problem` and
   nothing else.

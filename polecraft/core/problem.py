@@ -16,16 +16,19 @@ and magnetisation is the remanence vector in tesla.
 
 from __future__ import annotations
 
+import functools
 import math
+import warnings
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Mapping, Sequence
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from polecraft.core.materials import AIR, COPPER, Magnet, Material
+from polecraft.core.materials import AIR, COPPER, REFERENCE_TEMPERATURE, Magnet, Material
 
 if TYPE_CHECKING:
+    from polecraft.design import Design
     from polecraft.core.geometry import Geometry
     from polecraft.core.mesh import Mesh
     from polecraft.machines.base import Machine
@@ -36,6 +39,90 @@ USUAL = {"air": AIR, "copper": COPPER}
 
 class MeshMismatch(ValueError):
     """The regions of a mesh are not those of the machine it is used with."""
+
+
+class MagnetTemperatureWarning(UserWarning):
+    """The design's magnet temperature could not be applied to the magnet given."""
+
+
+@dataclass(frozen=True)
+class PartMaterials:
+    """The models the field is solved with, by grade name, for each part.
+
+    The steel of each part is a stack with that part's stacking factor and
+    the magnet is at the design's temperature (see ``part_materials``).
+    """
+
+    stator: dict[str, Material]
+    rotor: dict[str, Material]
+
+
+@functools.lru_cache(maxsize=64)
+def _stacked(model: Material, factor: float) -> Material:
+    # One model for each steel and factor, so a run of solves shares it.
+    return model.stacked(factor)  # type: ignore[attr-defined]
+
+
+@functools.lru_cache(maxsize=64)
+def _warmed(magnet: Magnet, temperature: float) -> Magnet:
+    return magnet.at_temperature(temperature)
+
+
+def part_materials(
+    design: Design,
+    materials: Mapping[str, Material],
+    magnet_temperature: float | None = None,
+) -> PartMaterials:
+    """The models of a design's stator and rotor as the field solve uses them.
+
+    ``materials`` maps grade names to models as a library gives them: steel
+    solid, magnet at 20 C. The steel of the stator and of the rotor is
+    stacked with the part's stacking factor from the design file (1 for a
+    part that is not laminated, which leaves the model as given). A model
+    that is a stack already is used as given.
+
+    The magnet is taken to ``magnet_temperature`` in degrees Celsius, the
+    design's ``magnet.temperature_C`` if not given, when it is at 20 C and
+    has a temperature coefficient. A magnet at another temperature is used
+    as given. A magnet at 20 C without a coefficient is used as given too,
+    with a ``MagnetTemperatureWarning`` unless the temperature is 20 C.
+
+    Raises ValueError for a steel model that has no stacked form.
+    """
+    known = {**USUAL, **materials}
+    grade = design.magnet.material
+    temperature = design.magnet.temperature_C if magnet_temperature is None else magnet_temperature
+    magnet = known.get(grade)
+    if isinstance(magnet, Magnet) and magnet.temperature == REFERENCE_TEMPERATURE:
+        if temperature != REFERENCE_TEMPERATURE:
+            if magnet.remanence_coefficient is not None:
+                known[grade] = _warmed(magnet, float(temperature))
+            else:
+                warnings.warn(
+                    f"magnet temperature {temperature:g} C not applied: the model of '{grade}' "
+                    "has no temperature coefficient, so the field is that of the magnet as given",
+                    MagnetTemperatureWarning,
+                    stacklevel=3,
+                )
+
+    def stacked(name: str, factor: float) -> dict[str, Material]:
+        part = dict(known)
+        model = part.get(name)
+        if model is None or factor == 1.0 or getattr(model, "stacking", 1.0) != 1.0:
+            return part
+        if not hasattr(model, "stacked"):
+            raise ValueError(
+                f"'{name}' is the steel of a laminated part, but its model "
+                f"({type(model).__name__}) has no stacked form"
+            )
+        part[name] = _stacked(model, float(factor))
+        return part
+
+    steel = design.steel
+    return PartMaterials(
+        stator=stacked(steel.stator, steel.stator_factor),
+        rotor=stacked(steel.rotor, steel.rotor_factor),
+    )
 
 
 @dataclass(frozen=True, eq=False)
@@ -228,6 +315,7 @@ def build_problem(
     materials: Mapping[str, Material],
     current: float = 0.0,
     advance: float = 0.0,
+    magnet_temperature: float | None = None,
 ) -> Problem:
     """The field problem of a machine on its mesh, at the mesh's rotor angle.
 
@@ -239,6 +327,11 @@ def build_problem(
     amperes and ``advance`` its angle ahead of the back-EMF in electrical
     radians, both as in ``Machine.excitation``, which is asked for the
     currents at the mesh's rotor angle.
+
+    The models are those of ``part_materials``: the steel of each part
+    stacked with its stacking factor from the design file, and the magnet
+    at the design's temperature (or at ``magnet_temperature`` in degrees
+    Celsius), so ``materials`` holds models as a library gives them.
 
     Each coil side carries its turns times its phase current, spread evenly
     over its area. Each magnet is magnetised to its grade's remanence along
@@ -255,7 +348,8 @@ def build_problem(
     ``build_geometry`` and the phase currents from ``excitation``.
     """
     geometry = _geometry_of(machine, mesh)
-    known = {**USUAL, **materials}
+    parts = part_materials(machine.design, materials, magnet_temperature)
+    known = parts.stator
     models: list[Material] = []
     triangle_material = np.zeros(len(mesh.triangles), dtype=np.intp)
     density = np.zeros(len(mesh.triangles))
@@ -278,6 +372,7 @@ def build_problem(
 
     for number, region in enumerate(geometry.regions):
         inside = mesh.triangle_region == number
+        known = parts.stator if number < len(geometry.stator) else parts.rotor
         triangle_material[inside] = index_of(region.material)
         if region.coil_side is not None:
             side = region.coil_side

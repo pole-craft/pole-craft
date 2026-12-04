@@ -216,7 +216,8 @@ def test_problem_takes_the_mesh_as_it_is(reference: dict, loaded: Problem) -> No
 
 def test_every_triangle_gets_the_material_of_its_region(reference: dict, loaded: Problem) -> None:
     mesh, geometry = reference["mesh"], reference["geometry"]
-    expected = {"steel": STEEL, "coil": COPPER, "magnet": MAGNET, "air": AIR}
+    # The design's stator and rotor are both laminated at 0.95.
+    expected = {"steel": STEEL.stacked(0.95), "coil": COPPER, "magnet": MAGNET, "air": AIR}
     for region in geometry.regions:
         used = {loaded.materials[k] for k in loaded.triangle_material[in_region(reference, region.name)]}
         assert used == {expected[region.kind]}, region.name
@@ -500,6 +501,155 @@ def test_a_mesh_of_the_whole_machine_has_no_coupling() -> None:
 
 def test_the_problem_holds_the_material_models_themselves(loaded: Problem) -> None:
     # Not reluctivities: nothing is evaluated until the solver asks.
-    steel = [m for m in loaded.materials if m is STEEL]
+    steel = [m for m in loaded.materials if m == STEEL.stacked(0.95)]
     assert len(steel) == 1
-    assert steel[0].reluctivity(0.0) == pytest.approx(1.0 / (MU0 + 2.0 / 300.0))
+    assert steel[0].solid is STEEL
+    assert steel[0].reluctivity(0.0) == pytest.approx(1.0 / (MU0 + 0.95 * 2.0 / 300.0))
+
+
+# The models the field is solved with: magnet temperature and stacking
+
+
+@pytest.fixture(scope="module")
+def small_design():
+    from polecraft.design import load_design
+
+    root = Path(__file__).resolve().parents[2]
+    return load_design(root / "designs" / "qdd_outer_12s10p.yaml")  # magnet at 80 C, both 0.95
+
+
+def with_steel(design, **fields):
+    import dataclasses
+
+    return dataclasses.replace(design, steel=dataclasses.replace(design.steel, **fields))
+
+
+def with_magnet_temperature(design, temperature):
+    import dataclasses
+
+    return dataclasses.replace(design, magnet=dataclasses.replace(design.magnet, temperature_C=temperature))
+
+
+GRADED = Magnet(remanence=1.2, relative_permeability=1.05, remanence_coefficient=-0.0012)
+
+
+def test_a_magnet_with_a_coefficient_is_taken_to_the_design_temperature(small_design) -> None:
+    from polecraft.core.problem import part_materials
+
+    parts = part_materials(small_design, {"N42SH": GRADED})
+    for table in (parts.stator, parts.rotor):
+        assert table["N42SH"].temperature == 80.0
+        assert table["N42SH"].remanence == pytest.approx(1.2 * (1.0 - 0.0012 * 60.0), rel=1e-12)
+
+
+def test_a_given_magnet_temperature_replaces_the_design_one(small_design) -> None:
+    from polecraft.core.problem import part_materials
+
+    parts = part_materials(small_design, {"N42SH": GRADED}, magnet_temperature=120.0)
+    assert parts.rotor["N42SH"].remanence == pytest.approx(1.2 * (1.0 - 0.0012 * 100.0), rel=1e-12)
+
+
+def test_a_design_at_20_c_leaves_the_magnet_as_given(small_design) -> None:
+    from polecraft.core.problem import part_materials
+
+    parts = part_materials(with_magnet_temperature(small_design, 20.0), {"N42SH": GRADED})
+    assert parts.rotor["N42SH"] is GRADED
+
+
+def test_a_magnet_at_another_temperature_is_used_as_given(small_design) -> None:
+    from polecraft.core.problem import part_materials
+
+    warm = GRADED.at_temperature(60.0)
+    assert part_materials(small_design, {"N42SH": warm}).rotor["N42SH"] is warm
+
+
+def test_a_magnet_without_a_coefficient_warns_and_is_used_as_given(small_design) -> None:
+    import warnings
+
+    from polecraft.core.problem import MagnetTemperatureWarning, part_materials
+
+    with pytest.warns(MagnetTemperatureWarning, match="80 C not applied"):
+        parts = part_materials(small_design, {"N42SH": MAGNET})
+    assert parts.rotor["N42SH"] is MAGNET
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        part_materials(with_magnet_temperature(small_design, 20.0), {"N42SH": MAGNET})
+
+
+def test_too_hot_for_the_linear_law_is_refused(small_design) -> None:
+    from polecraft.core.problem import part_materials
+
+    hot = Magnet(remanence=1.2, remanence_coefficient=-0.01)
+    with pytest.raises(ValueError, match="does not hold that far"):
+        part_materials(with_magnet_temperature(small_design, 150.0), {"N42SH": hot})
+
+
+def test_each_part_is_stacked_with_its_own_factor(small_design) -> None:
+    from polecraft.core.problem import part_materials
+
+    design = with_steel(small_design, stacking_factor=0.95, rotor_stacking_factor=0.9)
+    parts = part_materials(design, {"M270-35A": STEEL})
+    assert parts.stator["M270-35A"] == STEEL.stacked(0.95)
+    assert parts.rotor["M270-35A"] == STEEL.stacked(0.9)
+    assert parts.stator["M270-35A"].solid is STEEL and parts.rotor["M270-35A"].solid is STEEL
+
+
+@pytest.mark.parametrize(
+    ("fields", "stator", "rotor"),
+    [
+        ({"stator_laminated": False}, 1.0, 0.95),
+        ({"rotor_laminated": False}, 0.95, 1.0),
+        ({"stator_laminated": False, "rotor_laminated": False}, 1.0, 1.0),
+    ],
+)
+def test_a_part_that_is_not_laminated_is_solid(small_design, fields, stator, rotor) -> None:
+    from polecraft.core.problem import part_materials
+
+    parts = part_materials(with_steel(small_design, **fields), {"M270-35A": STEEL})
+    for table, factor in ((parts.stator, stator), (parts.rotor, rotor)):
+        model = table["M270-35A"]
+        assert model is STEEL if factor == 1.0 else model == STEEL.stacked(factor)
+
+
+def test_a_steel_stacked_already_is_used_as_given(small_design) -> None:
+    from polecraft.core.problem import part_materials
+
+    stack = STEEL.stacked(0.9)
+    parts = part_materials(small_design, {"M270-35A": stack})
+    assert parts.stator["M270-35A"] is stack and parts.rotor["M270-35A"] is stack
+
+
+def test_a_steel_without_a_stacked_form_is_refused(small_design) -> None:
+    from polecraft.core.problem import part_materials
+
+    with pytest.raises(ValueError, match="no stacked form"):
+        part_materials(small_design, {"M270-35A": Magnet(remanence=0.0)})
+
+
+def test_the_problem_uses_the_stacked_steel_and_the_warm_magnet(reference: dict) -> None:
+    problem = build_problem(reference["machine"], reference["mesh"], {**MATERIALS, "N42SH": GRADED})
+    magnets = [m for m in problem.materials if isinstance(m, Magnet)]
+    assert len(magnets) == 1 and magnets[0].temperature == 80.0
+    br = np.linalg.norm(problem.remanence, axis=1)
+    assert br.max() == pytest.approx(GRADED.at_temperature(80.0).remanence, rel=1e-12)
+
+
+def test_a_wholly_solid_cold_design_gives_the_old_problem(reference: dict) -> None:
+    from polecraft.machines import machine_for
+
+    design = with_magnet_temperature(
+        with_steel(reference["machine"].design, stator_laminated=False, rotor_laminated=False), 20.0
+    )
+    problem = build_problem(machine_for(design), reference["mesh"], MATERIALS, current=8.0)
+    assert {m for m in problem.materials} == {STEEL, MAGNET, AIR}
+    assert any(m is STEEL for m in problem.materials)
+
+
+def test_a_uniform_stacked_block_carries_the_mean_flux_density() -> None:
+    # B of the stack = k B_steel(H) + (1 - k) mu0 H, at the same H.
+    k = 0.93
+    stack = STEEL.stacked(k)
+    h = np.array([10.0, 300.0, 3000.0, 30000.0])
+    b_steel = STEEL.flux_density(h)
+    b_stack = k * b_steel + (1.0 - k) * MU0 * h
+    assert stack.field_strength(b_stack) == pytest.approx(h, rel=1e-10)

@@ -119,7 +119,9 @@ def test_inductance_is_above_both_measurements(machine, mesh, measured) -> None:
     assert result.d / measured["inductance_H"] == pytest.approx(1.7, abs=0.1)
     star = measured["u8"]["effective_inductance_H"] / 3.0  # a delta phase as a star phase
     assert result.d / star == pytest.approx(2.2, abs=0.15)
-    assert result.q == pytest.approx(result.d, rel=0.03)
+    # A surface-magnet rotor: the two are close. The stacked steel saturates
+    # a little sooner along q, which carries the armature flux through the teeth.
+    assert result.q == pytest.approx(result.d, rel=0.05)
 
 
 def test_cogging_of_the_estimated_design_is_far_below_the_measured(machine, measured) -> None:

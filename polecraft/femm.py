@@ -25,9 +25,11 @@ from typing import TYPE_CHECKING, Mapping, Sequence
 import numpy as np
 
 from polecraft.core.materials import AIR, COPPER, MU0, BHCurve, LinearMaterial, Magnet, Material
+from polecraft.core.problem import part_materials
 
 if TYPE_CHECKING:
     from polecraft.core.geometry import Edge, Geometry, Region
+    from polecraft.design import Design
 
 # Points closer than this are one point (metres): the outlines of
 # neighbouring regions are worked out separately.
@@ -52,6 +54,7 @@ def femm_script(
     surround: float | None = None,
     rotor_angles: Sequence[float] | None = None,
     timing: bool = False,
+    design: Design | None = None,
 ) -> str:
     """The text of a FEMM Lua script that solves a machine and writes results.
 
@@ -84,6 +87,14 @@ def femm_script(
     so that its time is separate from the solve. In later cases it is made
     inside the solve, and the mesh time written is about zero. For timing,
     keep ``gap_points`` small.
+
+    With ``design`` the materials are made as ``build_problem`` makes them
+    (``part_materials``): each part's steel stacked with its stacking factor
+    and the magnet at the design's temperature, so FEMM solves the same
+    curves as the solver. A rotor steel that differs from the stator's of
+    the same grade is written as its own FEMM material, named with
+    " (rotor)" added. FEMM's own lamination setting is not used. Without
+    ``design`` the models are written as given.
     """
     if not math.isclose(geometry.span_angle, 2.0 * math.pi, rel_tol=1e-9):
         raise ValueError("the FEMM model needs the whole machine: build_geometry(full=True)")
@@ -123,7 +134,23 @@ def femm_script(
         "if mi_smartmesh then mi_smartmesh(0) end",
     ]
 
-    used = sorted({region.material for region in geometry.regions} | {"air"})
+    stator_known = rotor_known = known
+    if design is not None:
+        parts = part_materials(design, materials)
+        stator_known, rotor_known = parts.stator, parts.rotor
+    names: list[str] = []  # the FEMM material of each region
+    models: dict[str, Material] = {}
+    for region in geometry.regions:
+        table = rotor_known if region in geometry.rotor else stator_known
+        name = region.material
+        if name not in table:
+            raise ValueError(f"no material model for '{name}'")
+        if name in models and models[name] is not table[name]:
+            name = f"{name} (rotor)"
+        names.append(name)
+        models[name] = table[region.material]
+    models.setdefault("air", known["air"])
+    used = sorted(models)
     for name in [*used, *phases]:
         if '"' in name or "\\" in name or "\n" in name:
             raise ValueError(
@@ -131,9 +158,7 @@ def femm_script(
                 "a backslash or a line break"
             )
     for name in used:
-        if name not in known:
-            raise ValueError(f"no material model for '{name}'")
-        lines += _material_lines(name, known[name])
+        lines += _material_lines(name, models[name])
     for phase in phases:
         lines.append(f'mi_addcircprop("{phase}", 0, 1)')
     lines.append('mi_addboundprop("field line", 0, 0, 0, 0, 0, 0, 0, 0, 0)')
@@ -187,7 +212,7 @@ def femm_script(
         )
 
     magnets = []  # rotor magnet labels, set again each time the rotor turns
-    for region in geometry.regions:
+    for region, material in zip(geometry.regions, names):
         group = ROTOR_GROUP if region in geometry.rotor else STATOR_GROUP
         size = gap_size if region.kind == "air" else bulk_size
         circuit, direction, turns = "<None>", 0.0, 0
@@ -203,8 +228,8 @@ def femm_script(
             x, y = region.magnetisation.direction(*point)
             direction = math.degrees(math.atan2(y, x))
             if group == ROTOR_GROUP:
-                magnets.append((point, region.material, size, direction))
-        label(point, region.material, size, f'"{circuit}", {direction:.9f}, {group}, {turns}')
+                magnets.append((point, material, size, direction))
+        label(point, material, size, f'"{circuit}", {direction:.9f}, {group}, {turns}')
     loose = []  # labels of no region (band, bore, outside air): in no group
 
     def loose_label(point: tuple[float, float], material: str, size: float) -> None:
