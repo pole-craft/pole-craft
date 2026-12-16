@@ -9,8 +9,6 @@ releases.
 
 ### Added
 
-- Mesh validation rejects triangle-region labels that are out of range, non-integer, or do not match the number of triangles, before geometry calculations or mesh plotting.
-
 - `polecraft.benchmark`: `time_machine` times a solve section by section (geometry, mesh, turning the rotor, problem, solve, post-processing) for one rotor angle or a sweep, and `machine_info` records the processor, memory and software versions.
 - `femm_script(..., timing=True)` makes FEMM report its own time by stage.
 - Sweeps (`polecraft.studies.sweep`): `run_sweep` evaluates every combination of design values, named by their path in the design file (`winding.wire_diameter_mm`, `magnet.material`). A case that fails, including a design the checks refuse, is recorded with its error and the sweep goes on. Each finished case is written to a store file at once, so a stopped sweep run again skips the cases already done. The result table, with each case's time and design warnings, can be written as CSV.
@@ -45,6 +43,7 @@ releases.
 
 ### Fixed
 
+- `build_problem` and `draw_mesh` refuse a mesh whose `triangle_region` has a label outside the mesh's regions, is not integer, or does not have one label per triangle, and name the bad labels. Before, a label past the air gap was taken as air and left out of the band that torque is taken in, so the torque was about 1 % off.
 - `flux_map(..., workers=N)`: the worker processes start together instead of one after another. The map's settings reach them through a temporary file, not as each process's start-up arguments.
 - `run_sweep(..., workers=N)`: a case that crashes its worker process no longer fails every unfinished case. The cases lost with the pool are run again, each in a process of its own, so only the crashing case fails. With more than one worker, a case never runs in the calling process.
 - `run_sweep`: NumPy numbers in the value lists (`np.arange`, `np.int32`, `np.float32`) work, with the store and resuming; they failed with a TypeError before.
