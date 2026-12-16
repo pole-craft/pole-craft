@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from polecraft.core.materials import LossRangeWarning, Magnet, load_core_loss, load_material
+from polecraft.studies.core_loss import BeyondFitWarning
 from polecraft.studies.efficiency import EfficiencyMap, efficiency_map
 from polecraft.studies.flux_map import FluxMap, current_and_advance, flux_map
 from polecraft.studies.torque_speed import phase_limits, torque_speed
@@ -64,7 +65,10 @@ def constant() -> EfficiencyMap:
 def check_balance_and_bounds(result: EfficiencyMap) -> None:
     reached = result.reached
     assert reached.any()
-    # Power in = power out + losses, at every point.
+    # Power in = power out + losses, at every point. The balance follows from
+    # the module's own formulas for the voltage, torque and losses, so it
+    # cannot catch a wrong map or a wrong current: it is a regression check
+    # of those formulas and of the bookkeeping, not an independent validation.
     balance = result.input_power - result.output_power - result.losses
     assert np.all(np.abs(balance[reached]) <= 1e-9 * np.maximum(result.input_power[reached], 1.0))
     efficiency = result.efficiency[reached]
@@ -307,6 +311,8 @@ def test_a_batched_loss_and_efficiency_map_equals_the_looped_one(motor: dict) ->
     for name in ("d_linkage", "q_linkage", "torque", "hysteresis", "eddy", "excess"):
         np.testing.assert_array_equal(getattr(batched, name), getattr(looped, name), err_msg=name)
     assert batched.fitted_frequencies == looped.fitted_frequencies
+    np.testing.assert_array_equal(batched.fit_range.peak, looped.fit_range.peak)
+    np.testing.assert_array_equal(batched.fit_range.loss, looped.fit_range.loss)
     report = batched.timing_report()
     assert report.startswith("Timing (25 operating points, 325 rotor angles, in 3 worker processes")
     assert "linear solve" in report
@@ -324,7 +330,9 @@ def test_a_batched_loss_and_efficiency_map_equals_the_looped_one(motor: dict) ->
         winding.resistance(),
         end_winding_inductance(motor["machine"]).estimate,
     )
-    for name in ("torque", "d_current", "q_current", "copper_loss", "core_loss", "efficiency"):
+    for name in (
+        "torque", "d_current", "q_current", "copper_loss", "core_loss", "efficiency", "share_beyond_fit"
+    ):
         np.testing.assert_array_equal(getattr(result, name), getattr(motor["result"], name), err_msg=name)
 
 
@@ -362,3 +370,24 @@ def test_example_loss_rises_with_torque_and_core_loss_with_speed(motor: dict) ->
     column = result.reached[:, 2] & (result.voltage[:, 2] < 0.999 * result.voltage_limit)
     assert column.sum() >= 4
     assert np.all(np.diff(result.core_loss[column, 2]) > 0.0)
+
+
+def test_example_carries_the_share_of_loss_beyond_the_fit(motor: dict) -> None:
+    result, fmap = motor["result"], motor["map"]
+    reached = result.reached
+    share = result.share_beyond_fit
+    assert np.isnan(share[~reached]).all()
+    assert np.all((share[reached] >= 0.0) & (share[reached] <= 1.0))
+    assert share[reached].max() > 0.0
+    for n, speed in enumerate(result.speeds):
+        row = reached[n]
+        expected = fmap.share_beyond_fit(result.d_current[n, row], result.q_current[n, row], speed)
+        assert share[n, row] == pytest.approx(expected, rel=1e-12, abs=1e-15)
+    with pytest.warns(BeyondFitWarning, match="of the core loss"):
+        efficiency_map(fmap, result.speeds[:2], result.torques[:3], result.voltage_limit,
+                       result.current_limit, result.resistance, result.end_inductance)
+
+
+def test_a_hand_made_map_has_nothing_beyond_the_fit(constant: EfficiencyMap) -> None:
+    assert np.all(constant.share_beyond_fit[constant.reached] == 0.0)
+    assert np.isnan(constant.share_beyond_fit[~constant.reached]).all()

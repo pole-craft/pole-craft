@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 from polecraft.design import Design, design_to_dict
-from polecraft.studies.sweep import CaseResult, Sweep
+from polecraft.studies.sweep import FIXED_COLUMNS, CaseResult, Sweep
 
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
@@ -28,6 +28,10 @@ __all__ = [
 
 SENSES = ("max", "min")
 TABLE_FORMATS = (".md", ".csv")
+MATERIALS_NOT_GIVEN = (
+    "The materials the results were computed with were not given; the grade names in the "
+    "design above may not be the ones that were solved."
+)
 
 
 def _check_objectives(objectives: Mapping[str, str], at_least: int = 1) -> None:
@@ -91,12 +95,23 @@ def trade_off(sweep: Sweep, objectives: Mapping[str, str]) -> tuple[CaseResult, 
     ``objectives`` maps a result name to ``"max"`` or ``"min"``. Failed cases
     and cases without a finite number for every objective are left out. The
     cases come in the order of the sweep.
+
+    Raises ValueError for a name that is not a result, a swept value or a
+    status column such as ``seconds`` among them.
     """
     _check_objectives(objectives)
     names = list(objectives)
-    unknown = [name for name in names if name not in sweep.columns()]
+    columns = sweep.columns()
+    unknown = [name for name in names if name not in columns]
     if unknown:
         raise ValueError(f"the sweep has no result named {', '.join(map(repr, unknown))}")
+    results = [name for name in columns if name not in sweep.parameters and name not in FIXED_COLUMNS]
+    for name in names:
+        if name not in results:
+            raise ValueError(
+                f"'{name}' is not a result of the evaluation, so it cannot be an objective; "
+                f"the results are {', '.join(results) or '(none)'}"
+            )
     found = _candidates(sweep, objectives)
     rows = [[float(case.results[name]) for name in names] for case in found]
     keep = trade_off_set(rows, [objectives[name] for name in names])
@@ -111,6 +126,11 @@ def _format(value: Any) -> str:
     if isinstance(value, float):
         return f"{value:.4g}"
     return str(value)
+
+
+def _cell(text: Any) -> str:
+    """Text for a Markdown table cell: a bar would end the cell, so it is escaped."""
+    return str(text).replace("|", "\\|")
 
 
 def comparison_table(
@@ -129,7 +149,7 @@ def comparison_table(
     four significant digits. Failed cases are not listed, only counted in a
     line below the table.
     """
-    available = [name for name in sweep.columns() if name not in ("status", "error", "warnings", "seconds")]
+    available = [name for name in sweep.columns() if name not in FIXED_COLUMNS]
     columns = list(columns) if columns is not None else available
     for name in columns:
         if name not in available:
@@ -161,7 +181,7 @@ def comparison_table(
         cells = [_format(row.get(name)) for name in columns]
         if objectives is not None:
             cells.append("yes" if id(case) in best else "")
-        lines.append("| " + " | ".join(cell.replace("|", "\\|") for cell in cells) + " |")
+        lines.append("| " + " | ".join(_cell(cell) for cell in cells) + " |")
     if sweep.failed:
         lines.append("")
         lines.append(f"{len(sweep.failed)} failed case{'s' if len(sweep.failed) > 1 else ''} not shown.")
@@ -251,27 +271,45 @@ def design_report(
     units: Mapping[str, str] | None = None,
     figures: Sequence[str | Path] = (),
     notes: Sequence[str] = (),
+    materials: Mapping[str, str] | None = None,
 ) -> str:
     """A one-page Markdown report of a design and its results.
 
-    It lists the design by group, the results with their ``units`` (a name
-    to unit text map, for example ``{"torque_Nm": "N m"}``), any warnings the
-    design file raised, then ``notes`` and the pictures ``figures`` (file
-    names, linked as they are given). ``results`` can be the results of a
-    sweep case, a number or text for each name.
+    It lists the design by group, the materials the results were computed
+    with, the results with their ``units`` (a name to unit text map, for
+    example ``{"torque_Nm": "N m"}``), any warnings the design file raised,
+    then ``notes`` and the pictures ``figures`` (file names, linked as they
+    are given). ``results`` can be the results of a sweep case, a number or
+    text for each name.
+
+    The grade names in the design file are not always the models that were
+    solved (a study takes its materials as an argument), so ``materials``
+    maps each part to a text naming what was used, for example
+    ``{"steel": "M270-35A", "magnet": "N42 at 80 C"}``. Without it the
+    report says that the materials were not given.
     """
     units = units or {}
+    if materials is not None:
+        for part, used in materials.items():
+            if not isinstance(used, str):
+                raise ValueError(f"material '{part}': name what was used with text, not {used!r}")
     data = design_to_dict(design)
     lines = [f"# {title or f'{design.slots}-slot, {design.poles}-pole {design.type} design'}", ""]
     lines += ["## Design", "", "| group | values |", "|---|---|"]
     top = {key: value for key, value in data.items() if not isinstance(value, dict)}
-    lines.append("| machine | " + _pairs(top) + " |")
+    lines.append("| machine | " + _cell(_pairs(top)) + " |")
     for group, value in data.items():
         if isinstance(value, dict):
-            lines.append(f"| {group} | " + _pairs(value) + " |")
+            lines.append(f"| {_cell(group)} | " + _cell(_pairs(value)) + " |")
+    lines += ["", "## Materials used", ""]
+    if materials:
+        lines += ["| part | material |", "|---|---|"]
+        lines += [f"| {_cell(part)} | {_cell(used)} |" for part, used in materials.items()]
+    else:
+        lines.append(MATERIALS_NOT_GIVEN)
     lines += ["", "## Results", "", "| result | value | unit |", "|---|---|---|"]
     for name, value in results.items():
-        lines.append(f"| {name} | {_format(value)} | {units.get(name, '')} |")
+        lines.append(f"| {_cell(name)} | {_cell(_format(value))} | {_cell(units.get(name, ''))} |")
     if not results:
         lines.append("| (none) | | |")
     if design.warnings:

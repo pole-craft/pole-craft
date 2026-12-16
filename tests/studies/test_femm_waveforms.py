@@ -102,7 +102,7 @@ def test_femm_runs_are_at_the_angles_the_studies_use(
 def test_turning_the_rotor_in_femm_starts_from_the_static_model(
     femm: dict, run: str, static_run: str
 ) -> None:
-    # At angle 0 the turned model is the one checked in B8: the same mesh,
+    # At angle 0 the turned model is the static FEMM model: the same mesh,
     # torque and linkage. The torque would show anything that the grouping
     # for the turn put on the wrong side.
     static = json.loads((DATA / "qdd_outer_36s42p.json").read_text(encoding="utf-8"))

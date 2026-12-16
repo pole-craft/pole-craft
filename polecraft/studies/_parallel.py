@@ -3,9 +3,20 @@
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
 import multiprocessing
 import os
-from typing import Any, Callable
+import pickle
+import tempfile
+from concurrent.futures.process import BrokenProcessPool
+from typing import Any, Callable, Iterator
+
+# Why a pool can break before any of its work finishes.
+MAIN_GUARD_HINT = (
+    "the worker processes stopped before any {item} finished, and a new one could not start either. "
+    "The usual cause is a script that starts a parallel run at its top level: each worker process "
+    "imports the script, so the run must sit inside an 'if __name__ == \"__main__\":' block"
+)
 
 
 def usable_cores() -> int:
@@ -43,3 +54,43 @@ def process_pool(
         initializer=initializer,
         initargs=initargs,
     )
+
+
+@contextlib.contextmanager
+def shared_file(payload: object) -> Iterator[str]:
+    """A temporary file holding ``payload`` for worker processes to read; removed afterwards.
+
+    Large start-up arguments of a spawned pool are written through a pipe
+    that holds little, so each process start waits until the child has
+    started Python and read them, and the workers come up one after
+    another. A file's path is short, so they all start at once.
+    """
+    handle, name = tempfile.mkstemp(prefix="polecraft-", suffix=".pickle")
+    try:
+        with os.fdopen(handle, "wb") as file:
+            pickle.dump(payload, file, protocol=pickle.HIGHEST_PROTOCOL)
+        yield name
+    finally:
+        with contextlib.suppress(OSError):  # a worker stopped by an interrupt may still hold it
+            os.remove(name)
+
+
+def read_shared(path: str) -> Any:
+    """What ``shared_file`` wrote."""
+    with open(path, "rb") as file:
+        return pickle.load(file)
+
+
+def _ready() -> bool:
+    return True
+
+
+def workers_start() -> bool:
+    """Whether a new worker process can start and run anything at all."""
+    pool = process_pool(1)
+    try:
+        return pool.submit(_ready).result()
+    except BrokenProcessPool:
+        return False
+    finally:
+        pool.shutdown(wait=True)

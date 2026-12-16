@@ -436,10 +436,12 @@ class DeviceChoice:
     batch: int  # systems in the batch
     cpu_seconds: float  # for the whole batch, from the systems tried
     gpu_seconds: float  # for the whole batch, as measured
+    started: bool = False  # whether the GPU was given a start
+    solver: str = "superlu"  # the processor's solver
 
 
 _GPU_STATUS: GpuStatus | None = None
-_CHOICES: dict[tuple[int, int], DeviceChoice] = {}
+_CHOICES: dict[tuple[int, int, bool, str], DeviceChoice] = {}
 
 
 def _detect_gpu() -> GpuStatus:
@@ -545,9 +547,18 @@ def forget_device_choices() -> None:
     _CHOICES.clear()
 
 
-def _bucket(size: int, batch: int) -> tuple[int, int]:
-    """Sizes within a factor of about 1.4 share one timing test."""
-    return round(2 * math.log2(max(size, 1))), round(2 * math.log2(max(batch, 1)))
+def _bucket(size: int, batch: int, started: bool, solver: str) -> tuple[int, int, bool, str]:
+    """Sizes within a factor of about 1.4 share one timing test.
+
+    A start shortens the GPU's work and the solver sets the processor's,
+    so each has its own test.
+    """
+    return (
+        round(2 * math.log2(max(size, 1))),
+        round(2 * math.log2(max(batch, 1))),
+        started,
+        solver,
+    )
 
 
 def solve_batch(
@@ -572,7 +583,8 @@ def solve_batch(
     first batch of each size is a timing test: the processor solves the
     first two systems, the GPU solves all of them, and the faster one does
     the batches of about that size from then on (``device_choices`` lists
-    the outcomes). If "gpu" is named and there is none, a
+    the outcomes). Batches with and without ``start``, and with different
+    solvers, are tested apart. If "gpu" is named and there is none, a
     DeviceUnavailableWarning says why and the processor is used. A system
     the GPU cannot solve (not positive definite, or not converged) is
     solved on the processor, so the result does not depend on the device
@@ -596,6 +608,8 @@ def solve_batch(
             systems.append(_checked_system(matrix, right))
         except ValueError as error:
             raise ValueError(f"system {number}: {error}") from None
+    # Complex values were refused above; the GPU writes into arrays of this type.
+    rights = rights.astype(float)
     batch = len(systems)
     size = rights.shape[1]
     result = np.zeros((batch, size))
@@ -626,7 +640,7 @@ def solve_batch(
     elif size * batch < GPU_LEAST_WORK or not gpu_status().available:
         on_cpu(everything)
     else:
-        key = _bucket(size, batch)
+        key = _bucket(size, batch, start is not None, name)
         if key not in _CHOICES:
             # The timing test. Its answers are used: nothing is solved twice
             # except the systems the processor tried.
@@ -639,7 +653,13 @@ def solve_batch(
             on_cpu(range(tried))
             cpu_seconds = (_clock() - began) * batch / tried
             _CHOICES[key] = DeviceChoice(
-                "gpu" if gpu_seconds < cpu_seconds else "cpu", size, batch, cpu_seconds, gpu_seconds
+                "gpu" if gpu_seconds < cpu_seconds else "cpu",
+                size,
+                batch,
+                cpu_seconds,
+                gpu_seconds,
+                start is not None,
+                name,
             )
         elif _CHOICES[key].device == "gpu":
             on_gpu()
@@ -648,9 +668,16 @@ def solve_batch(
     return result
 
 
-def chosen_device(size: int, batch: int) -> str | None:
-    """The device "auto" uses for batches of about this size; None before the timing test."""
-    choice = _CHOICES.get(_bucket(size, batch))
+def chosen_device(
+    size: int, batch: int, started: bool = False, solver: str | None = None
+) -> str | None:
+    """The device "auto" uses for batches of about this size; None before the timing test.
+
+    ``started`` says whether the batches come with a start, and ``solver``
+    names the processor's solver (None for the default), as the timing test
+    is kept apart for each.
+    """
+    choice = _CHOICES.get(_bucket(size, batch, started, solver_name(solver)))
     return choice.device if choice else None
 
 

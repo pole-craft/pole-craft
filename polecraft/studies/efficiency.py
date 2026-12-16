@@ -56,6 +56,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from polecraft.core.materials import LossRangeWarning
+from polecraft.studies.core_loss import warn_beyond_fit
 
 if TYPE_CHECKING:
     from polecraft.studies.flux_map import FluxMap
@@ -93,6 +94,10 @@ class EfficiencyMap:
     current_limit: float  # A, peak phase
     resistance: float  # ohm, phase
     end_inductance: float  # H
+    # Part of the core loss from steel above the flux density the loss data
+    # reach at each speed's frequency: that part is the formula's, beyond the
+    # data. 0 for a map whose loss has no fitted range; NaN where not reached.
+    share_beyond_fit: NDArray[np.float64]
 
     @property
     def reached(self) -> NDArray[np.bool_]:
@@ -185,7 +190,10 @@ def efficiency_map(
     ``end_inductance`` are as for ``torque_speed``.
 
     Warns with ``LossRangeWarning`` if an electrical frequency of the map
-    is outside the range the loss coefficients were fitted over.
+    is outside the range the loss coefficients were fitted over, and with
+    ``BeyondFitWarning`` (from ``polecraft.studies.core_loss``) if part of
+    the core loss at a point is in steel above the flux density the loss
+    data reach at its frequency; ``share_beyond_fit`` gives how much.
 
     Raises ValueError for limits that are not positive, a negative
     resistance or end inductance, speeds or torques that are negative or
@@ -270,6 +278,14 @@ def efficiency_map(
     def masked(values: NDArray[np.float64]) -> NDArray[np.float64]:
         return np.where(reached, values, np.nan)
 
+    share = np.zeros(shape)
+    if fmap.has_core_loss:
+        for n, value in enumerate(speeds):
+            row = reached[n]
+            if row.any():
+                share[n, row] = fmap.share_beyond_fit(state["i_d"][n, row], state["i_q"][n, row], value)
+    _warn_beyond_fit(fmap, share, reached, speeds)
+
     return EfficiencyMap(
         speeds=speeds,
         torques=torques,
@@ -287,6 +303,7 @@ def efficiency_map(
         current_limit=float(current),
         resistance=float(resistance),
         end_inductance=float(end_inductance),
+        share_beyond_fit=masked(share),
     )
 
 
@@ -479,3 +496,19 @@ def _warn_frequencies(fmap: FluxMap, speeds: NDArray[np.float64]) -> None:
             LossRangeWarning,
             stacklevel=3,
         )
+
+
+def _warn_beyond_fit(
+    fmap: FluxMap, share: NDArray[np.float64], reached: NDArray[np.bool_], speeds: NDArray[np.float64]
+) -> None:
+    if fmap.fit_range is None or not np.any(share[reached] > 0.0):
+        return
+    n, k = np.unravel_index(np.argmax(np.where(reached, share, -1.0)), share.shape)
+    frequency = fmap.fit_range.frequency(float(speeds[n]))
+    limits = fmap.fit_range.limits.at(frequency)
+    warn_beyond_fit(
+        float(share[n, k]),
+        f"{frequency:g} Hz, the worst point of the map,",
+        limits,
+        stacklevel=3,
+    )

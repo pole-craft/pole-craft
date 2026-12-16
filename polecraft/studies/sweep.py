@@ -15,9 +15,11 @@ The store is JSON Lines: a header naming the swept values and the base
 design, then one line per finished case.
 
 With ``workers`` above one, cases run at the same time in separate
-processes, each on one core. The cases are independent, so each gives the
-same result as in a serial run; only the order in which they finish, and so
-the order of the store's lines and of the progress lines, differs.
+processes. Nothing holds a process to one core: a solver that starts threads
+of its own (PARDISO does) competes with the other workers. The cases are
+independent, so each gives the same result as in a serial run; only the
+order in which they finish, and so the order of the store's lines and of the
+progress lines, differs.
 """
 
 from __future__ import annotations
@@ -37,7 +39,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from polecraft.design import Design, design_from_dict, design_to_dict
-from polecraft.studies._parallel import process_pool, usable_cores, worker_count
+from polecraft.studies._parallel import MAIN_GUARD_HINT, process_pool, usable_cores, worker_count, workers_start
 
 __all__ = [
     "CaseResult", "Sweep", "design_for", "run_sweep", "sweep_cases", "usable_cores",
@@ -184,8 +186,12 @@ def run_sweep(
     the file holds an earlier run of the same sweep (the same paths and base
     design), cases it has done are not run again; with ``retry_failed`` the
     cases that failed there are. Lists may have been lengthened since: cases
-    are matched by their values. Progress, one line per case, goes to
-    ``progress`` if given, for example ``print``.
+    are matched by their values. Only the swept paths and the base design are
+    checked: a store made with another evaluation, other materials or
+    another version of Pole-Craft is taken as it is, so delete or rename it
+    when any of those change. Progress, one line per case, goes to
+    ``progress`` if given, for example ``print``. NumPy numbers in the lists
+    are taken as the plain Python numbers they hold.
 
     ``workers`` is how many cases run at once, each in its own process; None
     uses every core this process may use, counting logical cores, though
@@ -193,21 +199,27 @@ def run_sweep(
     docs/benchmarks.md). With more than one, ``evaluate``
     must be a function defined at the top level of a module (or a
     ``functools.partial`` of one), because each process imports it, and the
-    progress lines come in the order the cases finish. A case whose process
-    stops without an error (a crash in a compiled library) stops the pool:
-    that case and every case not finished by then are recorded as failed,
-    and running the sweep again with its store retries them.
+    progress lines come in the order the cases finish. The processes are
+    spawned and each imports the calling script, so a script that asks for
+    more than one worker must run the sweep inside an
+    ``if __name__ == "__main__":`` block. A case whose process stops without
+    an error (a crash in a compiled library) stops the pool; the cases lost
+    with it are then run again each in a process of its own, so the case that
+    crashes is recorded as failed and the others finish. A case never runs
+    in the calling process when more than one worker was asked for.
 
     Raises ValueError, before any case is run, for a path the design does not
     have, a list that is empty, holds the same value twice or holds a value
     that is not a single number, text, True/False or None, for a store made
     for another sweep or another base design, for fewer than one worker, and
-    for an ``evaluate`` that cannot be sent to another process.
+    for an ``evaluate`` that cannot be sent to another process. Raises
+    RuntimeError when no worker process can start, naming the likely cause.
     """
     began = time.perf_counter()
     parameters = tuple(values)
-    _check_values(base, values)
+    values = _check_values(base, values)
     workers = _check_workers(workers, evaluate)
+    parallel = workers > 1
     cases = sweep_cases(values)
     done: dict[str, CaseResult] = {}
     store_path = None
@@ -240,10 +252,12 @@ def run_sweep(
         record(index, result, f"{result.status} in {result.seconds:.2f} s")
 
     workers = min(workers, max(len(to_run), 1))
-    if workers == 1:
+    if not parallel:
         for index in to_run:
             ran(index, _run_case(base, cases[index], evaluate))
-    else:
+    elif to_run:
+        # Even one case left goes to a worker: a case that crashes its
+        # process must not stop the caller's.
         _run_parallel(base, cases, to_run, evaluate, workers, ran)
     return Sweep(
         parameters=parameters,
@@ -274,7 +288,13 @@ def _run_parallel(
     workers: int,
     ran: Callable[[int, CaseResult], None],
 ) -> None:
-    """Run cases in a pool of processes, handing each result to ``ran`` as it finishes."""
+    """Run cases in a pool of processes, handing each result to ``ran`` as it finishes.
+
+    A process that stops breaks the whole pool and every case not finished
+    with it. Those cases are run again, each in a pool of its own, so that
+    a case that always crashes fails alone.
+    """
+    lost = []
     pool = process_pool(workers)
     try:
         futures = {pool.submit(_run_case, base, cases[index], evaluate): index for index in to_run}
@@ -282,21 +302,48 @@ def _run_parallel(
             index = futures[future]
             try:
                 result = future.result()
-            except BrokenProcessPool as error:
-                result = CaseResult(
-                    values=dict(cases[index]),
-                    status="failed",
-                    results={},
-                    error=f"the worker process stopped while this case ran or waited ({type(error).__name__})",
-                    warnings=(),
-                    seconds=0.0,
-                )
+            except BrokenProcessPool:
+                lost.append(index)
+                continue
             ran(index, result)
     except BaseException:
         # An interrupt: the cases not started are dropped; those finished are stored.
         pool.shutdown(wait=False, cancel_futures=True)
         raise
     pool.shutdown(wait=True)
+    if not lost:
+        return
+    if len(lost) == len(to_run) and not workers_start():
+        raise RuntimeError(MAIN_GUARD_HINT.format(item="case"))
+    # One thread per running case, each waiting on its own one-process pool.
+    threads = concurrent.futures.ThreadPoolExecutor(max_workers=min(workers, len(lost)))
+    try:
+        alone = {threads.submit(_run_alone, base, cases[index], evaluate): index for index in sorted(lost)}
+        for future in concurrent.futures.as_completed(alone):
+            ran(alone[future], future.result())
+    except BaseException:
+        threads.shutdown(wait=False, cancel_futures=True)
+        raise
+    threads.shutdown(wait=True)
+
+
+def _run_alone(base: Design, case: Mapping[str, Any], evaluate: Callable[[Design], Mapping[str, Any]]) -> CaseResult:
+    """Run one case in a process of its own; a crash there fails this case only."""
+    began = time.perf_counter()
+    pool = process_pool(1)
+    try:
+        return pool.submit(_run_case, base, case, evaluate).result()
+    except BrokenProcessPool as error:
+        return CaseResult(
+            values=dict(case),
+            status="failed",
+            results={},
+            error=f"the worker process stopped while this case ran, with no error from Python ({type(error).__name__})",
+            warnings=(),
+            seconds=time.perf_counter() - began,
+        )
+    finally:
+        pool.shutdown(wait=True)
 
 
 def _run_case(base: Design, case: Mapping[str, Any], evaluate: Callable[[Design], Mapping[str, Any]]) -> CaseResult:
@@ -334,8 +381,10 @@ def _run_case(base: Design, case: Mapping[str, Any], evaluate: Callable[[Design]
     )
 
 
-def _check_values(base: Design, values: Mapping[str, Sequence[Any]]) -> None:
+def _check_values(base: Design, values: Mapping[str, Sequence[Any]]) -> dict[str, list[Any]]:
+    """The lists checked, each value as the plain Python value it holds (a NumPy number is not)."""
     data = design_to_dict(base)
+    plain: dict[str, list[Any]] = {}
     for path, choices in values.items():
         if not isinstance(path, str):
             raise ValueError(f"a swept value is named by its path in the design file, not {path!r}")
@@ -345,15 +394,18 @@ def _check_values(base: Design, values: Mapping[str, Sequence[Any]]) -> None:
         if len(choices) == 0:
             raise ValueError(f"{path}: the list of values is empty")
         keys = set()
+        plain[path] = []
         for value in choices:
             try:
-                _scalar(value, f"{path}: value {value!r}")
+                value = _scalar(value, f"{path}: value {value!r}")
             except TypeError as error:
                 raise ValueError(str(error)) from None
             key = json.dumps(_normal(value))
             if key in keys:
                 raise ValueError(f"{path}: {value!r} is in the list twice")
             keys.add(key)
+            plain[path].append(value)
+    return plain
 
 
 def _place(data: dict[str, Any], path: str, value: Any) -> None:

@@ -391,10 +391,10 @@ class _Reduction:
             # Move the known potentials to the right-hand side: K_ff a_f = f_f - K_fc a_c.
             right = f[self.free] - rows[:, self.fixed] @ self.values
             started = time.perf_counter()
-            if self.device == "gpu":
-                potential[self.free] = solve_sparse(rows[:, self.free], right, self.solver, "gpu")
-            else:
-                potential[self.free] = solve_sparse(rows[:, self.free], right, self.solver)
+            # The device is always named, so POLECRAFT_DEVICE cannot override the caller's.
+            potential[self.free] = solve_sparse(
+                rows[:, self.free], right, self.solver, self.device
+            )
             self.solver_seconds += time.perf_counter() - started
         if self.coupled:
             potential = self.sign * potential[self.origin]

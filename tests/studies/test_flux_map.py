@@ -1,12 +1,16 @@
 """Flux and torque maps over d and q current, interpolated between solved points."""
 
 import math
+import os
+import pickle
+import warnings
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from polecraft.core.materials import Magnet, load_material
+from polecraft.core.materials import LossRangeWarning, Magnet, load_material
 from polecraft.studies.flux_map import (
     FluxMap,
     current_and_advance,
@@ -229,6 +233,46 @@ def test_a_batched_map_equals_the_looped_one(small: dict, solved: FluxMap) -> No
     assert not batched.has_core_loss
 
 
+def test_workers_are_not_sent_the_map_settings_when_they_start(small: dict, solved: FluxMap, monkeypatch) -> None:
+    # A large start-up argument makes each spawned process wait for the one
+    # before it; the settings go through a file the workers read instead.
+    from polecraft.studies import flux_map as module
+
+    started = []
+    real_pool = module.process_pool
+
+    def recording_pool(workers, initializer=None, initargs=()):
+        started.append(initargs)
+        return real_pool(workers, initializer, initargs)
+
+    monkeypatch.setattr(module, "process_pool", recording_pool)
+    batched = flux_map(small["machine"], small["mesh"], MATERIALS, D_AXIS[:2], Q_AXIS[:2], points=POINTS, workers=2)
+    assert len(started) == 1 and len(pickle.dumps(started[0])) < 1024
+    # Nothing is left behind.
+    assert not any(isinstance(item, str) and os.path.exists(item) for item in started[0])
+    for name in ("d_linkage", "q_linkage", "torque"):
+        np.testing.assert_array_equal(getattr(batched, name), getattr(solved, name)[:2, :2])
+
+
+@pytest.mark.parametrize("workers_start", [True, False])
+def test_a_pool_that_breaks_before_any_point_finishes(small: dict, monkeypatch, workers_start) -> None:
+    from polecraft.studies import flux_map as module
+
+    monkeypatch.syspath_prepend(str(Path(__file__).parent))
+    import pool_crashes
+
+    monkeypatch.setattr(module, "_point_in_worker", pool_crashes.crash_point)
+    if workers_start:
+        # A point crashed its process: the pool's own error comes through.
+        with pytest.raises(BrokenProcessPool):
+            flux_map(small["machine"], small["mesh"], MATERIALS, D_AXIS[:2], Q_AXIS[:2], points=POINTS, workers=2)
+    else:
+        # No worker can start at all, as in a script without the main guard.
+        monkeypatch.setattr(module, "workers_start", lambda: False)
+        with pytest.raises(RuntimeError, match='if __name__ == "__main__":'):
+            flux_map(small["machine"], small["mesh"], MATERIALS, D_AXIS[:2], Q_AXIS[:2], points=POINTS, workers=2)
+
+
 def test_operating_point_refuses_bad_input(small: dict) -> None:
     with pytest.raises(ValueError, match="d current"):
         direct(small, math.inf, 1.0)
@@ -271,6 +315,35 @@ def test_core_loss_scales_with_speed_and_is_never_negative() -> None:
     assert np.all(h >= 0.0)
     with pytest.raises(ValueError, match="outside the map"):
         with_loss.core_loss(1.0, 0.0, 100.0)
+    # Made by hand, with no fitted range: nothing is known to be beyond it.
+    assert with_loss.fit_range is None
+    assert np.all(with_loss.share_beyond_fit([-5.0, 0.0], [5.0, 10.0], 100.0) == 0.0)
+    with pytest.raises(ValueError, match="without loss data"):
+        known.share_beyond_fit(0.0, 0.0, 100.0)
+
+
+def test_map_carries_the_share_of_loss_beyond_the_fit(small: dict) -> None:
+    from polecraft.core.materials import load_core_loss
+
+    losses = {"M270-35A": load_core_loss("M270-35A")}
+    d_axis, q_axis = [-10.0, 0.0], [0.0, 10.0]
+    fmap = flux_map(small["machine"], small["mesh"], MATERIALS, d_axis, q_axis, points=8, losses=losses)
+    point = operating_point(small["machine"], small["mesh"], MATERIALS, -10.0, 10.0, 8, losses=losses)
+    ranged = fmap.fit_range
+    assert ranged.peak.shape[:2] == (2, 2) and ranged.loss.shape[:3] == (2, 2, 3)
+    np.testing.assert_array_equal(ranged.peak[0, 1], point.fit_range.peak)
+    np.testing.assert_array_equal(ranged.loss[0, 1], point.fit_range.loss)
+    # The parts add up to the map's loss at 1 rad/s.
+    assert ranged.loss[..., 0, :].sum(axis=-1) == pytest.approx(fmap.hysteresis, rel=1e-12)
+    for speed in (40.0, 150.0, 800.0):
+        share = point.fit_range.share_beyond(speed)
+        assert ranged.share_beyond(speed)[0, 1] == pytest.approx(share, rel=1e-12)
+        # On the grid the interpolated share is the solved one.
+        assert fmap.share_beyond_fit(-10.0, 10.0, speed) == pytest.approx(share, rel=1e-9)
+    # 5 pole pairs: 150 rad/s is 119 Hz (limit 1.5 T), 40 rad/s 32 Hz (1.8 T).
+    assert fmap.share_beyond_fit(-10.0, 10.0, 150.0) > fmap.share_beyond_fit(-10.0, 10.0, 40.0)
+    shares = fmap.share_beyond_fit(np.linspace(-10, 0, 7), np.linspace(0, 10, 7)[:, None], 150.0)
+    assert shares.shape == (7, 7) and np.all((shares >= 0.0) & (shares <= 1.0))
 
 
 def test_operating_point_with_losses_matches_the_core_loss_study(small: dict) -> None:
@@ -293,5 +366,12 @@ def test_operating_point_with_losses_matches_the_core_loss_study(small: dict) ->
     assert point.eddy * speed**2 == pytest.approx(study.eddy, rel=1e-12)
     assert point.excess * speed**1.5 == pytest.approx(study.excess, rel=1e-12)
     assert point.fitted_frequencies == study.fitted_frequencies
+    # The share beyond the fit, against the limit at each speed's frequency.
+    for other in (speed, 2.0 * speed, 40.0):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", LossRangeWarning)
+            at = study.at_speed(other)
+        assert point.fit_range.share_beyond(other) == pytest.approx(at.share_beyond_fit, rel=1e-12)
+        assert np.array_equal(point.fit_range.beyond(other), at.beyond_fit)
     with pytest.raises(ValueError, match="points must be at least 8"):
         operating_point(small["machine"], small["mesh"], MATERIALS, 0.0, 1.0, 6, losses=losses)

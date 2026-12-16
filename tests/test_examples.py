@@ -356,8 +356,12 @@ def test_torque_speed_and_efficiency_example(
 ) -> None:
     done = run_example(repo_root, "torque_speed_and_efficiency.py", tmp_path)
     assert done.returncode == 0, done.stderr
-    assert done.stderr == ""  # the map's speeds keep the loss data inside its fitted range
+    # The map's speeds keep the frequency inside the loss data; the share of
+    # loss beyond the fitted flux density is printed, not warned.
+    assert done.stderr == ""
     lines = done.stdout.splitlines()
+    beyond = next(line for line in lines if "beyond the fitted flux density" in line)
+    assert 0.0 < numbers(beyond)[0] <= 100.0
     assert lines[0] == "12 slots, 10 poles, M270-35A steel, placeholder magnet generic_NdFeB_placeholder"
     # 24 V bus: 24 / sqrt 3 per star phase; 20 A in a terminal is 20 A in a star phase.
     assert numbers(lines[1])[2:] == pytest.approx([13.86, 20.0], abs=0.01)

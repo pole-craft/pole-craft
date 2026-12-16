@@ -1,16 +1,16 @@
 # Architecture
 
 How Pole-Craft fits together, for anyone who wants to read or change the
-code. This describes the package as it stands in the repository, which can
-be ahead of the latest release; it will grow with the package.
+code. It describes the repository, which can be ahead of the latest
+release.
 
 What works today: a design file is loaded and checked, turned into geometry,
 meshed, and the magnetic field is solved with steel that saturates, at any
 rotor angle. Torque and the flux linked by each phase are read off the
-solved field; cogging torque, back-EMF and loaded torque are found over a
-cycle. What is not built yet: the efficiency map, losses, a full material library, and
-any machine other than the outer-rotor one. The command line solves
-at rotor angle 0 only.
+solved field. Studies over many solves give cogging, back-EMF, losses,
+flux and efficiency maps, and sweeps over design values.
+What is not built yet: a real magnet grade, and any machine other than the
+outer-rotor one. The command line solves at rotor angle 0 only.
 
 ## From design file to results
 
@@ -76,7 +76,7 @@ saves a picture with `polecraft/plot.py`. `polecraft/timing.py` times the
 stages. `examples/mesh_a_design.py` does the same from Python.
 
 The `polecraft solve` command runs all six steps and saves a picture of
-the field, with a stand-in steel and magnet until there is material data.
+the field, with a formula steel and a stand-in magnet.
 
 ## What each package does
 
@@ -109,8 +109,8 @@ works with regions, materials, coils and magnets only.
   batches it does faster, are optional.
 - `polecraft/core/post.py`: results from a solved field. Torque comes from
   the Maxwell stress in the band of air between stator and rotor, and flux
-  linkage from the potential over the coil sides. The flux density in the
-  middle of the air gap can be read at any angle.
+  linkage from the potential over the coil sides. It also gives the gap,
+  steel and magnet flux density and the core-loss density.
 
 **`polecraft/femm.py`** writes the same model as a script for FEMM, a
 separate field program, from the same regions, materials and currents. It
@@ -124,11 +124,11 @@ maps a design file's `type` to a machine is in
 `polecraft/machines/__init__.py`, and it is the only place where a machine
 type is named.
 
-**`polecraft/studies/`** holds calculations over many solves: cogging
-torque (`polecraft/studies/cogging.py`), back-EMF
-(`polecraft/studies/back_emf.py`), loaded torque
-(`polecraft/studies/loaded_torque.py`) and inductance
-(`polecraft/studies/inductance.py`). A study calls the solver.
+**`polecraft/studies/`** holds calculations over many solves, one module
+each: cogging, back-EMF, loaded torque, inductance, copper and core loss,
+flux map, torque-speed, efficiency, saturation, demagnetisation,
+mechanical, end effect, stall heating, sweeps and reports. A study calls
+the solver.
 
 Three rules keep these apart:
 

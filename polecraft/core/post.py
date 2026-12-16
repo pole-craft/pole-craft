@@ -297,7 +297,11 @@ def core_loss_density(
       turns round once is so counted as two alternating fields, the usual
       approximation; the real loss in a turning field differs, and falls
       near saturation. Smaller loops within the cycle are not counted, and
-      a steady field under the swing is taken to change nothing.
+      a steady field under the swing is taken to change nothing. It is one
+      loop per ``duration``: where the field ripples several times in that
+      time, as in a rotor seeing the slots pass (slots / pole pairs times
+      per electrical cycle without current), the term is a lower bound, low
+      by about the number of ripples.
 
     With ``periodic`` the samples are evenly spaced over one whole period,
     the last one step short of its end, and the rates of change are exact

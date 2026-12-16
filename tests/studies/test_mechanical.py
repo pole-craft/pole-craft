@@ -233,3 +233,39 @@ def test_mechanical_is_a_plain_record() -> None:
     result = mechanical(machine("qdd_outer_12s10p"), DENSITIES)
     assert isinstance(result, Mechanical)
     assert result.stack_length == pytest.approx(0.010)
+
+
+# Magnet overhang
+
+
+def overhung(overhang_mm: float = 2.0):
+    base = machine()
+    axial = dataclasses.replace(base.design.axial, magnet_overhang_mm=overhang_mm)
+    return base, machine_for(dataclasses.replace(base.design, axial=axial))
+
+
+def test_rotor_yoke_runs_as_far_as_the_overhanging_magnets() -> None:
+    base, longer = overhung(2.0)
+    stack = base.design.axial.stack_length_mm
+    ratio = (stack + 2 * 2.0) / stack
+    a, b = mechanical(base, DENSITIES), mechanical(longer, DENSITIES)
+    assert b.rotor_steel == pytest.approx(a.rotor_steel * ratio, rel=1e-12)
+    assert b.magnets == pytest.approx(a.magnets * ratio, rel=1e-12)
+    # The whole turning part is longer by the same ratio, so its inertia too.
+    assert b.rotor_inertia == pytest.approx(a.rotor_inertia * ratio, rel=1e-12)
+    # The stator and the copper do not overhang; the stack cylinder is unchanged.
+    assert b.stator_steel == pytest.approx(a.stator_steel, rel=1e-12)
+    assert b.copper == pytest.approx(a.copper, rel=1e-12)
+    assert b.stack_length == pytest.approx(a.stack_length)
+
+
+def test_overhanging_rotor_yoke_keeps_the_rotor_stacking_factor() -> None:
+    base, longer = overhung(1.5)
+    design = longer.design
+    geometry = design.geometry
+    stack = design.axial.stack_length_mm * 1e-3
+    outer = geometry.rotor.outer_diameter_mm / 2e3
+    yoke_inner = outer - geometry.rotor.yoke_thickness_mm * 1e-3
+    length = stack + 2.0 * 1.5e-3
+    ring = STEEL * length * design.steel.rotor_factor * math.pi * (outer**2 - yoke_inner**2)
+    assert mechanical(longer, DENSITIES).rotor_steel == pytest.approx(ring, rel=1e-9)

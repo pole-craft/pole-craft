@@ -13,7 +13,9 @@ the materials; no field is solved.
   adds to it and is not counted.
 - Each part's steel is a stack with its stacking factor from the design file
   (1 for a part the file marks as not laminated).
-  Magnets run the stack length plus the design's overhang at each end.
+  Magnets run the stack length plus the design's overhang at each end, and
+  so does the rotor steel behind them, as the end-effect study assumes; the
+  stator does not overhang.
 - The motor constant is the torque a motor gives per square root of the
   copper loss, Km = T / sqrt(P) in N m / sqrt(W). Two windings of the same
   motor with the same copper in the slot have the same Km, however the turns
@@ -126,6 +128,11 @@ def mechanical(
     when it is not given; the magnet always has to be, and a grade given
     overrides the library's. ``conductor`` is as for ``phase_winding``.
 
+    The magnets and the rotor steel are the stack length plus the design's
+    magnet overhang at each end (rotor steel times the rotor's stacking
+    factor), as ``polecraft.studies.end_effect`` takes them; the stator steel
+    is the stack length times its stacking factor.
+
     Raises ValueError for a grade without a density, a density that is not
     positive, or a machine that does not describe its coils.
     """
@@ -133,15 +140,19 @@ def mechanical(
     design = machine.design
     geometry = machine.build_geometry(full=True)
     stack = geometry.stack_length
-    factors = {False: design.steel.stator_factor, True: design.steel.rotor_factor}
     magnet_length = stack + 2.0 * design.axial.magnet_overhang_mm * 1e-3
+    # The rotor yoke carries the magnets' flux, so it runs as far as they do.
+    steel_lengths = {
+        False: stack * design.steel.stator_factor,
+        True: magnet_length * design.steel.rotor_factor,
+    }
     magnet_density = None
     totals = {"stator": 0.0, "rotor": 0.0, "magnet": 0.0}
     inertia = 0.0
     for turning, regions in ((False, geometry.stator), (True, geometry.rotor)):
         for region in regions:
             if region.kind == "steel":
-                length, density = stack * factors[turning], _steel_density(region.material, densities)
+                length, density = steel_lengths[turning], _steel_density(region.material, densities)
                 totals["rotor" if turning else "stator"] += region.area() * length * density
             elif region.kind == "magnet":
                 if magnet_density is None:

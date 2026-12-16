@@ -19,6 +19,7 @@ not hold; it is estimated and added.
 
 import math
 import sys
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -27,6 +28,7 @@ from polecraft import load_design, machine_for
 from polecraft.core.materials import load_core_loss, load_material
 from polecraft.core.mesh import build_mesh
 from polecraft.core.winding import end_winding_inductance, phase_winding
+from polecraft.studies.core_loss import BeyondFitWarning
 from polecraft.studies.efficiency import efficiency_map
 from polecraft.studies.flux_map import flux_map
 from polecraft.studies.torque_speed import phase_limits, torque_speed
@@ -74,7 +76,12 @@ def main() -> None:
     for rpm, torque, size, power in zip(CURVE_RPM, curve.torque, curve.current, curve.power):
         print(f"{rpm:6.0f} {torque:8.3f} {size:9.2f} {power:7.1f}")
 
-    result = efficiency_map(fmap, np.array(MAP_RPM) * to_rad, TORQUES, voltage, current, resistance, end_inductance)
+    with warnings.catch_warnings():
+        # The share of loss beyond the loss data is printed below instead.
+        warnings.simplefilter("ignore", BeyondFitWarning)
+        result = efficiency_map(
+            fmap, np.array(MAP_RPM) * to_rad, TORQUES, voltage, current, resistance, end_inductance
+        )
     print("\nEfficiency in percent (- where the drive cannot reach the point):")
     print("   rpm  " + "".join(f"{torque:7.1f} N m" for torque in TORQUES))
     for row, rpm in enumerate(MAP_RPM):
@@ -89,6 +96,9 @@ def main() -> None:
     print(f"\nBest point: {100.0 * result.efficiency[row, col]:.1f} % at {MAP_RPM[row]:.0f} rpm "
           f"and {TORQUES[col]:.1f} N m, with {result.copper_loss[row, col]:.1f} W of copper loss "
           f"and {result.core_loss[row, col]:.1f} W of core loss.")
+    print(f"Up to {100.0 * np.nanmax(result.share_beyond_fit):.0f} % of the core loss at a point is in steel "
+          "beyond the fitted flux density")
+    print("of the loss data at that frequency; that part comes from the loss formula, not the measured tables.")
     print("Above the base speed the drive spends current on field weakening, so the torque falls")
     print("and the copper loss no longer follows the torque alone. Not counted: friction, windage,")
     print("magnet and winding eddy currents, and the drive's own loss.")

@@ -76,11 +76,17 @@ def test_digitised_figures_agree_with_the_thesis_text(measured: dict) -> None:
     assert thermal["ambient_C"] + rise == pytest.approx(thermal["limit_C"], abs=1.5)
 
 
-def test_design_has_the_stated_figures(machine) -> None:
+def test_design_has_the_stated_figures(machine, measured) -> None:
     design, geometry = machine.design, machine.build_geometry()
     gap_diameter = geometry.band_inner_radius + geometry.band_outer_radius
     assert gap_diameter == pytest.approx(81e-3, abs=0.3e-3)
     assert design.axial.stack_length_mm == 8.2
+    # The maker's rotor diameter; magnet and rotor yoke share what lies outside the gap.
+    p = machine.parameters()
+    assert p.rotor.outer_diameter_mm == measured["u8"]["rotor_outer_diameter_mm"]
+    # Urs 2022 states the gap radius to 0.1 mm; it lies on the gap, between
+    # the tooth tips and the magnet face, within that precision.
+    assert p.stator_outer_radius_mm - 0.1 <= measured["u8"]["gap_radius_mm"] <= p.magnet_inner_radius_mm + 0.1
     assert (design.slots, design.poles) == (36, 42)
     assert (design.steel.stator, design.magnet.material) == PLACEHOLDERS
     # 36 slots cog 12 times an electrical cycle, as the thesis measured.
@@ -97,7 +103,8 @@ def test_the_two_torque_constants_differ_by_root_3(measured: dict) -> None:
 def test_turns_are_calibrated_on_the_low_current_constant(machine, measured, saturation) -> None:
     target, model = low_current_constant(measured), saturation.constant[0]
     turns = machine.design.winding.turns_per_coil
-    assert model == pytest.approx(target, rel=0.04)
+    # One turn is a 14 % step, so the nearest whole number may be up to 7 % off.
+    assert model == pytest.approx(target, rel=0.06)
     # At low current the constant goes as the turns: no other whole number is closer.
     for other in (turns - 1, turns + 1):
         assert abs(model * other / turns - target) > abs(model - target)
@@ -119,8 +126,7 @@ def test_inductance_is_above_both_measurements(machine, mesh, measured) -> None:
     assert result.d / measured["inductance_H"] == pytest.approx(1.7, abs=0.1)
     star = measured["u8"]["effective_inductance_H"] / 3.0  # a delta phase as a star phase
     assert result.d / star == pytest.approx(2.2, abs=0.15)
-    # A surface-magnet rotor: the two are close. The stacked steel saturates
-    # a little sooner along q, which carries the armature flux through the teeth.
+    # A surface-magnet rotor: the two are close.
     assert result.q == pytest.approx(result.d, rel=0.05)
 
 

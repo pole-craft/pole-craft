@@ -1,5 +1,5 @@
 {
- "date": "2026-11-28",
+ "date": "2026-12-04",
  "machine": {
   "cpu": "AMD Ryzen 9 5900HX with Radeon Graphics",
   "logical_cores": 16,
@@ -17,44 +17,44 @@
  "grid_points": 49,
  "angles_per_point": 25,
  "looped_sections": {
-  "turn rotor": 0.4375472000101581,
-  "build problem": 4.033857098547742,
-  "solver start-up": 0.013436098699457943,
-  "assemble": 3.1882797084981576,
-  "boundary conditions": 5.943791888421401,
-  "linear solve": 36.31399640243035,
-  "materials and residual": 6.014369900454767,
-  "other": 4.625195600441657,
-  "results": 2.1401417000452057
+  "turn rotor": 0.4726246949285269,
+  "build problem": 4.477915104245767,
+  "solver start-up": 0.014045999851077795,
+  "assemble": 3.5310675932560116,
+  "boundary conditions": 6.621283214073628,
+  "linear solve": 40.456989004742354,
+  "materials and residual": 6.49728441121988,
+  "other": 4.828720975900069,
+  "results": 2.3298728002700955
  },
  "runs": [
   {
    "workers": 1,
-   "flux_map_seconds": 63.19965129997581,
-   "efficiency_map_seconds": 0.24411279999185354,
+   "flux_map_seconds": 69.78012360003777,
+   "efficiency_map_seconds": 0.24126000003889203,
    "same_as_looped": true,
    "speed_up": 1.0
   },
   {
    "workers": 2,
-   "flux_map_seconds": 35.05532130005304,
-   "efficiency_map_seconds": 0.23742139991372824,
+   "flux_map_seconds": 40.55560009996407,
+   "efficiency_map_seconds": 0.2391971000470221,
    "same_as_looped": true,
-   "speed_up": 1.8028547152377745
+   "speed_up": 1.7206038975638187
   },
   {
    "workers": 4,
-   "flux_map_seconds": 22.39930330007337,
-   "efficiency_map_seconds": 0.2399112000130117,
+   "flux_map_seconds": 23.271958699915558,
+   "efficiency_map_seconds": 0.28109159995801747,
    "same_as_looped": true,
-   "speed_up": 2.821500760685213
+   "speed_up": 2.9984637090427184
   },
   {
    "workers": 8,
-   "flux_map_seconds": 20.093730599968694,
-   "efficiency_map_seconds": 0.2411398000549525,
+   "flux_map_seconds": 15.353973699966446,
+   "efficiency_map_seconds": 0.2490377000067383,
    "same_as_looped": true,
-   "speed_up": 3.1452422926419783
+   "speed_up": 4.544759875431483
   }
  ]
 }

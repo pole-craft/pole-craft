@@ -240,21 +240,24 @@ One run of each.
 
 | Workers | Flux map (s) | Speed-up | Efficiency map (s) | Same as looped |
 |---:|---:|---:|---:|---|
-| 1 | 63.2 | 1.00 | 0.2 | yes |
-| 2 | 35.1 | 1.80 | 0.2 | yes |
-| 4 | 22.4 | 2.82 | 0.2 | yes |
-| 8 | 20.1 | 3.15 | 0.2 | yes |
+| 1 | 69.8 | 1.00 | 0.2 | yes |
+| 2 | 40.6 | 1.72 | 0.2 | yes |
+| 4 | 23.3 | 3.00 | 0.3 | yes |
+| 8 | 15.4 | 4.54 | 0.2 | yes |
 
 "Same as looped" means every value of the flux map (linkages, torque, the three parts of the core loss)
-and of the efficiency map from it equal to the last digit. The gain is less than the sweep's 4.6 at 8
-workers. Part of the reason is arithmetic: 49 points on 8 workers take 7 rounds, the last with one point,
-where an even share would be 6.1. The rest was not measured; the slowing of each solve when every core is
-busy, seen in the sweep above, is the likely cause.
+and of the efficiency map from it equal to the last digit, with the default SuperLU solver. The map's
+settings (machine, mesh, materials) reach the workers through a temporary file. An earlier version passed
+them as each process's start-up arguments; on Windows each start then waited about 1.2 s for the one
+before it, and 8 workers gave 3.15 times (20.1 s, with the same model before the steel was stacked). Now
+the gain at 8 workers, 4.5, is about the sweep's 4.6. What is left is arithmetic (49 points on 8 workers
+take 7 rounds, the last with one point, where an even share would be 6.1) and the slowing of each solve
+when every core is busy, seen in the sweep above.
 
 Why processes and not the GPU: in the looped map, 58 % of the time is in the sparse linear solves, and the
 rest is assembly, the materials, building the problems and the results, which stay on the processor. The
 GPU measured at most 2.5 times one core on the linear solves of slice-sized batches, so on this machine it
-could make a map at most about 1.5 times faster (1 / (0.42 + 0.58 / 2.5)), against 3.15 from 8 processes.
+could make a map at most about 1.5 times faster (1 / (0.42 + 0.58 / 2.5)), against 4.5 from 8 processes.
 That figure is worked out from the measurements, not measured, and on the whole machine the GPU was slower
 than one core.
 
