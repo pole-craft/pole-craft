@@ -1,6 +1,8 @@
-"""Shared fixtures for the design-file tests."""
+"""Shared fixtures for the design-file tests, and a reader for the PDF reports."""
 
 import copy
+import re
+import zlib
 from pathlib import Path
 from typing import Any, Callable
 
@@ -133,3 +135,50 @@ def problems_of() -> Callable[[Any], dict[str, str]]:
         return {p.path: p.message for p in caught.value.problems}
 
     return _problems_of
+
+
+def _unescaped(string: bytes) -> str:
+    """A PDF string literal's text: backslash escapes undone, bytes read as Latin-1."""
+    out, index = bytearray(), 0
+    while index < len(string):
+        byte = string[index]
+        if byte == 0x5C and index + 1 < len(string):
+            following = string[index + 1 : index + 4]
+            octal = re.match(rb"[0-7]{1,3}", following)
+            if octal:
+                out.append(int(octal.group(), 8) & 0xFF)
+                index += 1 + len(octal.group())
+                continue
+            out += {b"n": b"\n", b"r": b"\r", b"t": b"\t"}.get(following[:1], following[:1])
+            index += 2
+            continue
+        out.append(byte)
+        index += 1
+    return out.decode("latin-1")
+
+
+def read_pdf(path: Path) -> tuple[int, str]:
+    """(page count, text) of a PDF written by Matplotlib, one line for each piece of text.
+
+    Enough for the reports' own PDFs only: it reads the strings of the
+    compressed page streams and does not handle PDFs in general.
+    """
+    data = Path(path).read_bytes()
+    pages = len(re.findall(rb"/Type\s*/Page(?![a-zA-Z])", data))
+    lines = []
+    for match in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", data, re.S):
+        try:
+            stream = zlib.decompress(match.group(1))
+        except zlib.error:
+            continue
+        for block in re.findall(rb"BT(.*?)ET", stream, re.S):
+            strings = re.findall(rb"\(((?:\\.|[^\\)])*)\)", block, re.S)
+            if strings:
+                lines.append("".join(_unescaped(s) for s in strings))
+    return pages, "\n".join(lines)
+
+
+@pytest.fixture
+def pdf_reader() -> Callable[[Path], tuple[int, str]]:
+    """``read_pdf``: the page count and text of a report PDF."""
+    return read_pdf

@@ -12,6 +12,8 @@ from polecraft.design import (
     TEMPERATURE_RANGE_C,
     Design,
     design_from_dict,
+    REPORT_FORMATS,
+    Report,
     design_to_dict,
     load_design,
 )
@@ -767,3 +769,52 @@ def test_the_lamination_fields_are_read_from_a_design_file() -> None:
     steel = load_design(root / "designs" / "qdd_outer_12s10p.yaml").steel
     assert (steel.stator_laminated, steel.rotor_laminated) == (True, True)
     assert (steel.stator_factor, steel.rotor_factor) == (0.95, 0.95)
+
+
+# The optional report group
+
+
+def test_a_design_without_a_report_group_has_none(valid_data) -> None:
+    design = design_from_dict(valid_data)
+    assert design.report is None
+    assert "report" not in design_to_dict(design)
+
+
+def test_the_report_group_is_read_and_survives_a_round_trip(valid_data) -> None:
+    valid_data["report"] = {"format": "pdf", "path": "reports/"}
+    design = design_from_dict(valid_data)
+    assert design.report == Report(format="pdf", path="reports/")
+    assert design_to_dict(design) == valid_data
+    assert design_from_dict(design_to_dict(design)) == design
+
+
+def test_the_report_group_defaults_to_markdown_beside_the_command(valid_data) -> None:
+    valid_data["report"] = {"path": "out"}
+    assert design_from_dict(valid_data).report == Report(format="md", path="out")
+    valid_data["report"] = {"format": "pdf"}
+    assert design_from_dict(valid_data).report == Report(format="pdf", path=None)
+    assert REPORT_FORMATS == ("md", "pdf")
+
+
+@pytest.mark.parametrize(
+    ("group", "path", "message"),
+    [
+        ({"format": "docx"}, "report.format", "must be one of md, pdf"),
+        ({"format": 3}, "report.format", "must be text"),
+        ({"path": ""}, "report.path", "must not be blank"),
+        ({"pages": 2}, "report.pages", "unknown field"),
+        (None, "report", "is empty"),
+        ("pdf", "report", "must be a section"),
+    ],
+)
+def test_a_bad_report_group_is_refused(valid_data, problems_of, group, path, message) -> None:
+    valid_data["report"] = group
+    problems = problems_of(valid_data)
+    assert list(problems) == [path]
+    assert message in problems[path]
+
+
+def test_the_shipped_designs_still_load_without_a_report_group() -> None:
+    root = Path(__file__).resolve().parents[1]
+    for path in sorted((root / "designs").glob("*.yaml")):
+        assert load_design(path).report is None

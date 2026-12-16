@@ -12,7 +12,8 @@ import numpy as np
 import pytest
 
 import polecraft
-from polecraft.cli import _parser, main
+from polecraft.cli import _parser, main, report_target
+from polecraft.design import Report
 
 INSTALL = 'pip install "polecraft[mesh]"'
 NO_GMSH = (
@@ -532,6 +533,118 @@ def test_solve_command_without_gmsh_never_shows_a_traceback(reference: Path, tmp
     assert shown.returncode == 0 and "usage: polecraft solve" in shown.stdout
 
 
+
+# The report command
+
+
+def design_with_report(folder: Path, group: str | None) -> Path:
+    """The 12-slot design copied into a folder, with a report group added if given."""
+    source = Path(__file__).resolve().parents[1] / "designs" / "qdd_outer_12s10p.yaml"
+    text = source.read_text(encoding="utf-8")
+    if group is not None:
+        text += f"\nreport: {group}\n"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "motor.yaml"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def target(path: Path, report: Report | None, format: str | None = None, output: Path | None = None) -> Path:
+    return report_target(path, report, format, output)
+
+
+def test_the_report_is_markdown_beside_the_command_unless_told_otherwise(tmp_path: Path) -> None:
+    design = tmp_path / "designs" / "motor.yaml"
+    assert target(design, None) == Path("motor_report.md")
+    assert target(design, Report(format="pdf", path=None)) == Path("motor_report.pdf")
+
+
+def test_the_report_group_puts_the_report_beside_the_design_file(tmp_path: Path) -> None:
+    design = tmp_path / "designs" / "motor.yaml"
+    assert target(design, Report(format="pdf", path="reports/")) == (
+        tmp_path / "designs" / "reports" / "motor_report.pdf"
+    )
+    assert target(design, Report(format="md", path=str(tmp_path / "abs"))) == (
+        tmp_path / "abs" / "motor_report.md"
+    )
+
+
+def test_the_command_line_wins_over_the_report_group(tmp_path: Path) -> None:
+    design = tmp_path / "designs" / "motor.yaml"
+    group = Report(format="pdf", path="reports")
+    assert target(design, group, format="md") == tmp_path / "designs" / "reports" / "motor_report.md"
+    assert target(design, group, output=tmp_path / "mine.md") == tmp_path / "mine.md"
+    assert target(design, Report(format="md", path=None), output=Path("r.pdf")) == Path("r.pdf")
+    assert target(design, group, format="md", output=Path("r.md")) == Path("r.md")
+
+
+@pytest.mark.parametrize(
+    ("format", "output", "message"),
+    [
+        ("pdf", "r.md", "--format pdf, but the output r.md ends in .md"),
+        (None, "r.txt", "must end in .md or .pdf"),
+        (None, "r", "must end in .md or .pdf"),
+    ],
+)
+def test_report_targets_that_disagree_are_refused(tmp_path: Path, format, output, message) -> None:
+    with pytest.raises(ValueError, match=re.escape(message)):
+        target(tmp_path / "motor.yaml", None, format=format, output=Path(output))
+
+
+def test_report_command_checks_its_options_before_any_work(
+    gmsh_or_stand_in: None, tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    design = design_with_report(tmp_path, None)
+    for arguments, message in [
+        (["--current", "5", "--format", "pdf", "-o", str(tmp_path / "r.md")], "ends in .md"),
+        (["--current", "0"], "current must be a finite number of amperes above 0"),
+        (["--current", "nan"], "current must be a finite number of amperes above 0"),
+        (["--current", "5", "-o", str(tmp_path / "nowhere" / "r.md")], "does not exist"),
+    ]:
+        assert main(["report", str(design), *arguments]) == 1
+        assert message in capsys.readouterr().err
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["motor.yaml"]
+
+
+def test_report_command_writes_a_markdown_report_with_its_caveats(
+    needs_gmsh: None, tmp_path: Path, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    design = design_with_report(tmp_path / "designs", None)
+    monkeypatch.chdir(tmp_path)
+    assert main(["report", str(design), "--current", "5"]) == 0
+    out = capsys.readouterr().out
+    report = tmp_path / "motor_report.md"
+    text = report.read_text(encoding="utf-8")
+    assert f"report: {Path('motor_report.md')}" in out
+    assert (tmp_path / "motor_report_field.png").read_bytes().startswith(PNG_SIGNATURE)
+    assert "![motor_report_field](motor_report_field.png)" in text
+    # The steel is the library's measured grade; the library has no N42SH, so a placeholder stands in.
+    assert "| stator steel | M270-35A, from the material library |" in text
+    assert "generic_NdFeB_placeholder, a placeholder in the material library" in text
+    assert "Not the figures of a real motor" in text
+    for name in ("mean torque", "torque ripple", "torque constant", "back-EMF constant",
+                 "Ld", "Lq", "phase resistance", "copper loss"):
+        assert f"| {name} |" in text, name
+    assert "## Warnings while computing" in text and "were not collected" not in text
+    assert "Not checked:" in text  # the placeholder magnet has no intrinsic coercivity
+    assert "Timing" in out and "total" in out
+
+
+def test_report_command_takes_the_format_from_the_design_file(
+    needs_gmsh: None, tmp_path: Path, capsys: pytest.CaptureFixture, pdf_reader
+) -> None:
+    design = design_with_report(tmp_path / "designs", "{format: pdf, path: reports}")
+    assert main(["report", str(design), "--current", "5"]) == 0
+    capsys.readouterr()
+    report = tmp_path / "designs" / "reports" / "motor_report.pdf"
+    pages, text = pdf_reader(report)
+    assert report.read_bytes().startswith(b"%PDF-")
+    assert pages >= 2
+    assert text.splitlines()[-2:] == [f"page {pages}", "motor_report_field"]  # the field's own page
+    assert "Not the figures of a real motor" in text and "torque constant" in text
+    assert (tmp_path / "designs" / "reports" / "motor_report_field.png").exists()
+
+
 # Failures
 
 
@@ -645,6 +758,7 @@ def test_version_and_help_work_without_gmsh() -> None:
 COMMANDS = {
     "mesh": (["mesh", "nowhere.yaml"], True),
     "solve": (["solve", "nowhere.yaml"], True),
+    "report": (["report", "nowhere.yaml", "--current", "5"], True),
 }
 
 

@@ -7,10 +7,10 @@ import math
 import sys
 import warnings
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Sequence
 
 from polecraft import __version__
-from polecraft.design import Design, load_design
+from polecraft.design import REPORT_FORMATS, Design, Report, load_design
 from polecraft.machines import machine_for
 from polecraft.timing import Timings
 from polecraft.validation import DesignError, warning_text
@@ -25,6 +25,15 @@ GMSH_NOTE = 'Needs Gmsh: pip install "polecraft[mesh]"'
 STAND_IN_STEEL = "generic_35A_placeholder"
 STAND_IN_REMANENCE = 1.2  # tesla
 STAND_IN_PERMEABILITY = 1.05
+
+# What the report command solves with when the material library has no entry
+# for a grade the design names. They are marked as placeholders in the
+# library, so the report says the results are not those of a real motor.
+PLACEHOLDER_STEEL = "generic_35A_placeholder"
+PLACEHOLDER_MAGNET = "generic_NdFeB_placeholder"
+# Rotor angles in an electrical cycle for the report's torque and back-EMF:
+# fewer than 24 lets the torque's 12th harmonic alias into the mean.
+REPORT_POINTS = 24
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -88,7 +97,66 @@ def _parser() -> argparse.ArgumentParser:
         "--remanence", type=float, default=STAND_IN_REMANENCE,
         help=f"remanence of the stand-in magnet in tesla (default: {STAND_IN_REMANENCE})",
     )
+
+    report = commands.add_parser(
+        "report", help="write a report of a design's performance, as Markdown or PDF (needs Gmsh)",
+        description="Mesh a design, compute its torque, back-EMF constant, inductance, resistance "
+        "and copper loss, check its magnets for demagnetisation, and write a one-page report "
+        "with a picture of the field. Materials come from the material library; a grade it does "
+        "not hold is replaced by a library placeholder, and the report says so. The format and "
+        "folder can be set in the design file's report group; the options here win over it. "
+        + GMSH_NOTE,
+    )
+    report.add_argument("design", type=Path, help="design file (YAML)")
+    report.add_argument(
+        "--current", type=float, required=True, help="peak phase current in amperes",
+    )
+    report.add_argument(
+        "--advance", type=float, default=0.0,
+        help="angle of the current ahead of the back-EMF, in electrical degrees (default: 0)",
+    )
+    report.add_argument(
+        "--format", choices=REPORT_FORMATS,
+        help="md or pdf (default: the design file's report.format, else md)",
+    )
+    report.add_argument(
+        "-o", "--output", type=Path,
+        help="report to write, .md or .pdf (default: <design name>_report.<format> in the design "
+        "file's report.path folder, else in the current folder)",
+    )
+    report.add_argument(
+        "--size", type=float, default=1.0,
+        help="scale of the triangles; 0.5 halves their edges (default: 1)",
+    )
+    report.add_argument(
+        "--solver", help="sparse solver to use (default: superlu); see polecraft.core.compute",
+    )
     return parser
+
+
+def report_target(
+    design_path: Path, report: Report | None, format: str | None, output: Path | None
+) -> Path:
+    """The file the report command writes.
+
+    ``output`` wins, then ``format`` over the design file's ``report``
+    group. Without an output the name is ``<design name>_report.<format>``,
+    in the group's folder (relative to the design file's folder) or else in
+    the current folder. Raises ValueError if the output's file type is not a
+    report format or disagrees with ``format``.
+    """
+    if output is not None:
+        suffix = output.suffix.lower()
+        if suffix not in tuple(f".{name}" for name in REPORT_FORMATS):
+            raise ValueError(f"{output}: the report must end in .md or .pdf")
+        if format is not None and suffix != f".{format}":
+            raise ValueError(f"--format {format}, but the output {output} ends in {output.suffix}")
+        return output
+    chosen = format or (report.format if report is not None else "md")
+    name = Path(f"{design_path.stem}_report.{chosen}")
+    if report is None or report.path is None:
+        return name
+    return design_path.parent / report.path / name  # an absolute path replaces the folder
 
 
 def _mesh(arguments: argparse.Namespace) -> int:
@@ -254,7 +322,141 @@ def _solve(arguments: argparse.Namespace) -> int:
     return 0
 
 
-COMMANDS = {"mesh": _mesh, "solve": _solve}
+def _library_model(name: str, placeholder: str, kind: type) -> Any:
+    """The library's model of a grade, or the placeholder when the library has none."""
+    from polecraft.core.materials import load_material, material_names
+
+    if name not in material_names():
+        return load_material(placeholder)
+    model = load_material(name)
+    if not isinstance(model, kind):
+        raise ValueError(f"{name} in the material library is not a {kind.__name__}")
+    return model
+
+
+def _report(arguments: argparse.Namespace) -> int:
+    timings = Timings()
+    with timings.stage("load libraries"):
+        from polecraft.core.mesh import build_mesh, require_gmsh
+
+        require_gmsh()
+        from polecraft.core.materials import BHCurve, Magnet
+        from polecraft.plot import picture_path, plot_field
+        from polecraft.studies.back_emf import back_emf
+        from polecraft.studies.copper_loss import copper_loss
+        from polecraft.studies.inductance import inductance
+        from polecraft.studies.loaded_torque import loaded_torque
+        from polecraft.studies.report import collect_warnings, write_design_report
+
+    # Checked before any work, so that a mistyped option does not cost a solve.
+    current, advance = arguments.current, arguments.advance
+    if not (math.isfinite(current) and current > 0.0):
+        raise ValueError(f"current must be a finite number of amperes above 0, not {current}")
+    if not math.isfinite(advance):
+        raise ValueError(f"advance must be a finite number, not {advance}")
+    report_target(arguments.design, None, arguments.format, arguments.output)
+    if arguments.output is not None and not arguments.output.parent.is_dir():
+        raise ValueError(f"{arguments.output}: the folder {arguments.output.parent} does not exist")
+
+    with timings.stage("load design"):
+        design = load_design(arguments.design)
+    _print_warnings(design, arguments.design)
+    output = report_target(arguments.design, design.report, arguments.format, arguments.output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    picture = picture_path(output.with_name(f"{output.stem}_field.png"))
+    with timings.stage("materials"):
+        steels = {
+            name: _library_model(name, PLACEHOLDER_STEEL, BHCurve)
+            for name in (design.steel.stator, design.steel.rotor)
+        }
+        magnet = _library_model(design.magnet.material, PLACEHOLDER_MAGNET, Magnet)
+        if design.magnet.material in steels:
+            raise ValueError(
+                f"{design.magnet.material} is named as the magnet and as a steel; "
+                "give them different names"
+            )
+        materials = {**steels, design.magnet.material: magnet}
+    with timings.stage("geometry"):
+        machine = machine_for(design)
+        geometry = machine.build_geometry()
+    with timings.stage("mesh"):
+        mesh = build_mesh(geometry, size=arguments.size)
+    with collect_warnings() as raised:
+        with timings.stage("loaded torque"):
+            loaded = loaded_torque(
+                machine, mesh, materials, current, math.radians(advance),
+                points=REPORT_POINTS, solver=arguments.solver,
+            )
+        with timings.stage("back-EMF"):
+            emf = back_emf(machine, mesh, materials, speed=1.0, points=REPORT_POINTS, solver=arguments.solver)
+        with timings.stage("inductance"):
+            inductances = inductance(machine, mesh, materials, current, solver=arguments.solver)
+        copper = copper_loss(machine, current)
+    first = loaded.run.steps[0]
+    with timings.stage("picture"):
+        plot_field(
+            first.problem, first.solution, picture, outlines=geometry,
+            title=f"{arguments.design.name}: flux density at {current:g} A peak",
+        )
+    results = {
+        "current": current,
+        "current advance": advance,
+        "mean torque": loaded.mean,
+        "torque ripple": 100.0 * loaded.ripple,
+        "torque constant": loaded.constant,
+        "back-EMF constant": emf.constant,
+        "Ld": 1e3 * inductances.d,
+        "Lq": 1e3 * inductances.q,
+        "phase resistance": copper.phase_resistance,
+        "copper loss": copper.power,
+    }
+    units = {
+        "current": "A peak, each phase",
+        "current advance": "electrical degrees",
+        "mean torque": "N m",
+        "torque ripple": "% of the mean, peak to peak",
+        "torque constant": "N m per A peak",
+        "back-EMF constant": "V s/rad, peak phase",
+        "Ld": "mH",
+        "Lq": "mH",
+        "phase resistance": f"ohm at {copper.temperature:g} C",
+        "copper loss": "W",
+    }
+    notes = (
+        "2D field solution of the whole machine, from its repeating slice: the torque has no "
+        "correction for end effects, which lower it in a short machine.",
+        f"Torque and back-EMF at {REPORT_POINTS} rotor angles over one electrical cycle, "
+        f"mesh size {arguments.size:g}. Ld and Lq are means over a cycle at the same current, "
+        "with an estimate for the end turns where the design gives them.",
+    )
+    with timings.stage("report"):
+        written = write_design_report(
+            output, design, results, units=units, figures=[picture.name], notes=notes,
+            materials=materials, raised=raised, machine=machine, mesh=mesh,
+            demagnetisation_current=current,
+        )
+
+    print(f"{arguments.design.name}: {design.slots} slots, {design.poles} poles")
+    for part, name, model in (
+        ("stator steel", design.steel.stator, steels[design.steel.stator]),
+        ("rotor steel", design.steel.rotor, steels[design.steel.rotor]),
+        ("magnet", design.magnet.material, magnet),
+    ):
+        origin = model.origin
+        source = (
+            "from the material library" if not origin.placeholder or origin.name == name
+            else f"not in the material library: {origin.name} stands in"
+        )
+        print(f"  {part} {name}: {source}")
+    print(f"  mean torque: {loaded.mean:.3f} N m at {current:g} A peak")
+    print(f"  torque constant: {loaded.constant:.4f} N m per A peak")
+    print(f"  report: {written}")
+    print(f"  picture: {picture}")
+    print(timings.report())
+    return 0
+
+
+COMMANDS = {"mesh": _mesh, "solve": _solve, "report": _report}
 
 
 def main(argv: Sequence[str] | None = None) -> int:

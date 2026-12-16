@@ -13,11 +13,14 @@ A one-page report is often read on its own, so it carries its own caveats:
 a notice at the top when the results come from placeholder or hand-made
 materials, the warnings raised while computing them (collected with
 ``collect_warnings``), and the margin of the magnets to demagnetisation.
+It is written as Markdown or as a PDF on A4 pages; the PDF is drawn with
+Matplotlib from the same text, so the two always say the same.
 """
 
 from __future__ import annotations
 
 import math
+import textwrap
 import warnings
 from contextlib import contextmanager
 from pathlib import Path
@@ -42,6 +45,7 @@ __all__ = [
 
 SENSES = ("max", "min")
 TABLE_FORMATS = (".md", ".csv")
+REPORT_FORMATS = (".md", ".pdf")
 MATERIALS_NOT_GIVEN = (
     "The materials the results were computed with were not given; the grade names in the "
     "design above may not be the ones that were solved."
@@ -518,7 +522,249 @@ def _pairs(group: Mapping[str, Any], prefix: str = "") -> str:
 
 
 def write_design_report(path: str | Path, design: Design, results: Mapping[str, Any], **options: Any) -> Path:
-    """Write ``design_report`` to a ``.md`` file. Returns the file written."""
-    path = _report_path(path, (".md",))
-    path.write_text(design_report(design, results, **options), encoding="utf-8")
+    """Write ``design_report`` to a ``.md`` or ``.pdf`` file. Returns the file written.
+
+    The options are those of ``design_report``. A PDF holds the same text on
+    A4 pages, then each of the ``figures`` on a page of its own. A figure
+    given as a relative path is looked for in the report's folder, where a
+    Markdown viewer looks for it; it must be a picture Matplotlib can read,
+    such as ``.png``.
+    """
+    path = _report_path(path, REPORT_FORMATS)
+    text = design_report(design, results, **options)
+    if path.suffix.lower() == ".pdf":
+        pictures = [_figure_file(path, figure) for figure in options.get("figures", ())]
+        _write_pdf(path, text, pictures)
+    else:
+        path.write_text(text, encoding="utf-8")
     return path
+
+
+# A4 in points, and the type sizes and line heights of the PDF report.
+PAGE_WIDTH, PAGE_HEIGHT = 595.28, 841.89
+MARGIN = 54.0
+BODY_SIZE, BODY_LINE = 9.0, 12.5
+TABLE_SIZE, TABLE_LINE = 7.5, 10.0
+# Characters that fit across the text width: DejaVu Sans averages a little over
+# half its size per character, DejaVu Sans Mono is 0.6 of its size.
+BODY_CHARACTERS = 92
+TABLE_CHARACTERS = 104
+NOTICE_COLOUR = "#9b1c1c"
+
+
+def _figure_file(report: Path, figure: str | Path) -> Path:
+    """Where a figure of the report is: as given if absolute, else in the report's folder."""
+    figure = Path(figure)
+    found = figure if figure.is_absolute() else report.parent / figure
+    if not found.is_file():
+        raise ValueError(f"figure {figure} not found (looked for {found})")
+    if found.suffix.lower() == ".svg":
+        raise ValueError(f"figure {figure}: a PDF report takes pixel pictures such as .png, not .svg")
+    return found
+
+
+def _wrapped(text: str, width: int, indent: str = "") -> list[str]:
+    """Lines of at most ``width`` characters; a hyphenated name stays whole."""
+    return textwrap.wrap(
+        text, width, subsequent_indent=indent, break_on_hyphens=False
+    ) or [""]
+
+
+def _column_widths(rows: list[list[str]], total: int) -> list[int]:
+    """Character widths of the columns: each its widest cell, the widest cut to fit ``total``."""
+    natural = [max(len(row[i]) if i < len(row) else 0 for row in rows) for i in range(len(rows[0]))]
+    widths = [0] * len(natural)
+    room = total - 2 * (len(natural) - 1)
+    left = sorted(range(len(natural)), key=lambda i: natural[i])
+    while left:
+        share = room // len(left)
+        column = left.pop(0)
+        widths[column] = max(4, min(natural[column], share))
+        room -= widths[column]
+    return widths
+
+
+class _Pages:
+    """Lines of text set down an A4 page, a new page begun when one is full."""
+
+    def __init__(self, pdf: Any) -> None:
+        self.pdf = pdf
+        self.number = 0
+        self.figure = None
+        self.y = 0.0
+
+    def _new(self) -> None:
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+        from matplotlib.figure import Figure
+
+        self.close()
+        self.number += 1
+        self.figure = Figure(figsize=(PAGE_WIDTH / 72.0, PAGE_HEIGHT / 72.0))
+        FigureCanvasAgg(self.figure)
+        self.figure.text(
+            0.5, 0.5 * MARGIN / PAGE_HEIGHT, f"page {self.number}",
+            ha="center", va="center", size=7.5, color="0.4",
+        )
+        self.y = PAGE_HEIGHT - MARGIN
+
+    def room(self, height: float) -> None:
+        """Begin a new page unless ``height`` points fit on this one."""
+        if self.figure is None or self.y - height < MARGIN:
+            self._new()
+
+    def text(self, x: float, line: str, height: float, advance: bool = True, **style: Any) -> None:
+        """Put one line of text at ``x`` points from the left margin."""
+        from matplotlib.text import Text
+
+        self.room(height)
+        if hasattr(Text, "set_fontfeatures"):
+            # Matplotlib 3.11 joins fi, fl and ffi into one glyph, which a reader
+            # of the PDF can then neither search for nor copy.
+            style["fontfeatures"] = ["-liga"]
+        self.figure.text(
+            (MARGIN + x) / PAGE_WIDTH, (self.y - 0.8 * height) / PAGE_HEIGHT, line,
+            va="baseline", **style,
+        )
+        if advance:
+            self.y -= height
+
+    def rule(self, colour: str = "0.6", top: float | None = None, x: float = 0.0, width: float | None = None) -> None:
+        """A thin line across the text width, or down from ``top`` beside a notice."""
+        from matplotlib.lines import Line2D
+
+        if top is None:
+            xs = [(MARGIN + x) / PAGE_WIDTH, (MARGIN + x + (width or PAGE_WIDTH - 2 * MARGIN)) / PAGE_WIDTH]
+            ys = [self.y / PAGE_HEIGHT] * 2
+        else:
+            xs = [(MARGIN + x) / PAGE_WIDTH] * 2
+            ys = [top / PAGE_HEIGHT, self.y / PAGE_HEIGHT]
+        self.figure.add_artist(Line2D(xs, ys, color=colour, linewidth=0.6))
+
+    def gap(self, points: float) -> None:
+        if self.figure is not None:
+            self.y -= points
+
+    def picture(self, path: Path, caption: str) -> None:
+        """A page holding one picture, scaled to fit, under its caption."""
+        from matplotlib.image import imread
+
+        self._new()
+        self.text(0.0, caption, 16.0, size=11.5, weight="bold")
+        image = imread(path)
+        bottom, top = MARGIN / PAGE_HEIGHT, (self.y - 8.0) / PAGE_HEIGHT
+        axes = self.figure.add_axes(
+            (MARGIN / PAGE_WIDTH, bottom, 1.0 - 2.0 * MARGIN / PAGE_WIDTH, top - bottom)
+        )
+        axes.imshow(image, interpolation="lanczos")
+        axes.set_axis_off()
+
+    def close(self) -> None:
+        if self.figure is not None:
+            self.pdf.savefig(self.figure)
+            self.figure = None
+
+
+def _write_pdf(path: Path, markdown: str, pictures: Sequence[Path]) -> None:
+    """Set the Markdown of ``design_report`` on A4 pages, then a page for each picture."""
+    from matplotlib.backends.backend_pdf import PdfPages
+
+    from polecraft import __version__
+
+    lines = markdown.splitlines()
+    title = lines[0].removeprefix("# ") if lines else ""
+    captions = []
+    with PdfPages(path, metadata={"Title": title, "Creator": f"polecraft {__version__}"}) as pdf:
+        pages = _Pages(pdf)
+        index = 0
+        while index < len(lines):
+            line = lines[index]
+            if line.startswith("# "):
+                pages.text(0.0, line[2:], 22.0, size=15.0, weight="bold")
+                pages.gap(4.0)
+            elif line.startswith("## "):
+                pages.room(18.0 + 2 * BODY_LINE)  # a heading is not left alone at a page foot
+                pages.gap(6.0)
+                pages.text(0.0, line[3:], 18.0, size=11.5, weight="bold")
+            elif line.startswith(">"):
+                block = []
+                while index < len(lines) and lines[index].startswith(">"):
+                    block.append(lines[index][1:].strip().replace("**", ""))
+                    index += 1
+                _notice_block(pages, block)
+                continue
+            elif line.startswith("|"):
+                rows = []
+                while index < len(lines) and lines[index].startswith("|"):
+                    if not lines[index].startswith("|---"):
+                        rows.append(_cells(lines[index]))
+                    index += 1
+                _table(pages, rows)
+                continue
+            elif line.startswith("!["):
+                captions.append(line[2 : line.index("]")])
+            elif line.startswith("- "):
+                for number, part in enumerate(_wrapped(line[2:], BODY_CHARACTERS - 2)):
+                    pages.text(0.0 if number == 0 else 10.0, ("-  " if number == 0 else "") + part, BODY_LINE, size=BODY_SIZE)
+            elif line.strip():
+                for part in _wrapped(line, BODY_CHARACTERS):
+                    pages.text(0.0, part, BODY_LINE, size=BODY_SIZE)
+            else:
+                pages.gap(0.5 * BODY_LINE)
+            index += 1
+        for picture, caption in zip(pictures, captions):
+            pages.picture(picture, caption)
+        pages.close()
+
+
+def _cells(row: str) -> list[str]:
+    """The cells of a Markdown table row, escaped bars put back."""
+    inner = row.strip()[1:-1].replace("\\|", "\0")
+    return [cell.strip().replace("\0", "|") for cell in inner.split("|")]
+
+
+def _table(pages: _Pages, rows: list[list[str]]) -> None:
+    """A table in a fixed-width type: a bold heading row, each cell wrapped in its column."""
+    widths = _column_widths(rows, TABLE_CHARACTERS)
+    step = TABLE_SIZE * 0.6  # points per character of DejaVu Sans Mono
+    for number, row in enumerate(rows):
+        cells = [_wrapped(cell, width) for cell, width in zip(row, widths)]
+        height = max(len(cell) for cell in cells) * TABLE_LINE
+        pages.room(height)
+        top = pages.y
+        x = 0.0
+        for cell, width in zip(cells, widths):
+            pages.y = top
+            for part in cell:
+                pages.text(
+                    x, part, TABLE_LINE, family="monospace", size=TABLE_SIZE,
+                    weight="bold" if number == 0 else "normal",
+                )
+            x += (width + 2) * step
+        pages.y = top - height - 2.0
+        if number == 0:
+            pages.rule(width=x - 2 * step)
+            pages.gap(2.0)
+
+
+def _notice_block(pages: _Pages, block: list[str]) -> None:
+    """A notice in a dark red, a bar down its left side."""
+    parts = []
+    for line in block:
+        if not line:
+            parts.append("")
+        elif line.startswith("- "):
+            parts += ["-  " + part.lstrip() if n == 0 else "   " + part for n, part in enumerate(_wrapped(line[2:], BODY_CHARACTERS - 6))]
+        else:
+            parts += _wrapped(line, BODY_CHARACTERS - 3)
+    pages.room(BODY_LINE * min(len(parts), 4))
+    top = pages.y
+    for part in parts:
+        if pages.y - BODY_LINE < MARGIN:
+            pages.rule(NOTICE_COLOUR, top=top)
+            pages.room(BODY_LINE)
+            top = pages.y
+        if part:
+            pages.text(10.0, part, BODY_LINE, size=BODY_SIZE, color=NOTICE_COLOUR)
+        else:
+            pages.gap(0.5 * BODY_LINE)
+    pages.rule(NOTICE_COLOUR, top=top)

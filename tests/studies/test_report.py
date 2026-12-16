@@ -288,8 +288,8 @@ def test_the_report_is_short_enough_for_a_page(design):
 def test_the_report_file_is_written(tmp_path, design):
     out = write_design_report(tmp_path / "report.md", design, {"torque_Nm": 2.0})
     assert out.read_text(encoding="utf-8") == design_report(design, {"torque_Nm": 2.0})
-    with pytest.raises(ValueError, match="must end in .md"):
-        write_design_report(tmp_path / "report.pdf", design, {})
+    with pytest.raises(ValueError, match="must end in .md or .pdf"):
+        write_design_report(tmp_path / "report.txt", design, {})
     with pytest.raises(ValueError, match="does not exist"):
         write_design_report(tmp_path / "nowhere" / "report.md", design, {})
 
@@ -532,3 +532,119 @@ def test_the_machine_for_the_check_must_be_that_of_the_design(design):
             design, {}, materials={**REAL, "N42SH": magnet}, machine=machine_for(other), mesh=object(),
             demagnetisation_current=20.0,
         )
+
+
+# The report as a PDF
+
+
+def one_warning():
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        with collect_warnings() as raised:
+            warnings.warn("beyond the fit", LossRangeWarning)
+    return raised
+
+
+def picture(path):
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
+    figure = Figure(figsize=(4, 3))
+    FigureCanvasAgg(figure)
+    figure.add_subplot().plot([0, 1], [0, 1])
+    figure.savefig(path)
+    return path
+
+
+def test_a_pdf_report_is_a_valid_pdf_of_one_page(tmp_path, design, pdf_reader):
+    out = write_design_report(tmp_path / "report.pdf", design, {"torque_Nm": 2.0})
+    data = out.read_bytes()
+    assert data.startswith(b"%PDF-") and data.rstrip().endswith(b"%%EOF")
+    pages, _ = pdf_reader(out)
+    assert pages == 1
+
+
+def test_the_pdf_carries_the_notices_and_the_warnings(tmp_path, design, pdf_reader):
+    out = write_design_report(
+        tmp_path / "report.pdf", design, {"torque_Nm": 2.0},
+        title="A PDF report", materials=PLACEHOLDERS, raised=one_warning(),
+        notes=("a note of the author",),
+    )
+    _, text = pdf_reader(out)
+    for expected in (
+        "A PDF report",
+        "Not the figures of a real motor",
+        "generic_NdFeB_placeholder, a placeholder in the material library, not real data",
+        "Warnings while computing",
+        "LossRangeWarning: beyond the fit",
+        "Demagnetisation",
+        "Not checked:",
+        "torque_Nm",
+        "a note of the author",
+    ):
+        assert expected in text, expected
+    assert "**" not in text and "|---" not in text  # Markdown marks are not printed
+
+
+def test_the_pdf_has_the_design_file_warnings(tmp_path, valid_data, pdf_reader):
+    from polecraft.design import design_from_dict
+
+    valid_data["steel"]["stacking_factor"] = 0.85
+    warned = design_from_dict(valid_data)
+    assert warned.warnings
+    out = write_design_report(tmp_path / "report.pdf", warned, {})
+    words = set(pdf_reader(out)[1].split())
+    assert "Design file warnings" in pdf_reader(out)[1]
+    for warning in warned.warnings:
+        assert set(str(warning).split()) <= words
+
+
+def test_a_long_report_runs_onto_more_pages_and_loses_nothing(tmp_path, design, pdf_reader):
+    notes = [f"note number {i} of a long list" for i in range(150)]
+    out = write_design_report(tmp_path / "report.pdf", design, {}, notes=notes)
+    pages, text = pdf_reader(out)
+    assert pages >= 3
+    assert all(note in text for note in notes)
+
+
+def test_a_long_line_is_wrapped_and_kept_whole(tmp_path, design, pdf_reader):
+    words = " ".join(f"word{i}" for i in range(120))
+    out = write_design_report(tmp_path / "report.pdf", design, {}, notes=(words,))
+    pages, text = pdf_reader(out)
+    assert pages == 1
+    assert set(words.split()) <= set(text.split())
+    assert words not in text.splitlines()  # too long for one line of the page
+
+
+def test_each_figure_is_put_on_a_page_of_its_own(tmp_path, design, pdf_reader):
+    picture(tmp_path / "field.png")
+    out = write_design_report(tmp_path / "report.pdf", design, {}, figures=["field.png"])
+    pages, text = pdf_reader(out)
+    assert pages == 2
+    assert "field" in text  # the caption
+
+
+def test_a_figure_is_found_beside_the_report_as_markdown_would_link_it(tmp_path, design, monkeypatch, pdf_reader):
+    (tmp_path / "out").mkdir()
+    picture(tmp_path / "out" / "field.png")
+    monkeypatch.chdir(tmp_path)  # the figure is not in the working folder
+    out = write_design_report(tmp_path / "out" / "report.pdf", design, {}, figures=["field.png"])
+    assert pdf_reader(out)[0] == 2
+    with pytest.raises(ValueError, match="figure .*missing.png.* not found"):
+        write_design_report(tmp_path / "out" / "other.pdf", design, {}, figures=["missing.png"])
+    assert not (tmp_path / "out" / "other.pdf").exists()
+
+
+def test_the_pdf_says_what_the_markdown_says(tmp_path, design, pdf_reader):
+    options = dict(materials=PLACEHOLDERS, raised=one_warning(), notes=("n1",))
+    markdown = design_report(design, {"torque_Nm": 2.0, "loss_W": 3.5}, **options)
+    out = write_design_report(tmp_path / "report.pdf", design, {"torque_Nm": 2.0, "loss_W": 3.5}, **options)
+    pdf_words = set(pdf_reader(out)[1].split())
+    for line in markdown.splitlines():
+        if line.startswith("|---") or line.startswith("!["):
+            continue
+        for word in line.split():
+            word = word.strip("*")
+            if word in ("", "|", ">", "-", "#", "##"):
+                continue
+            assert word in pdf_words, (word, line)

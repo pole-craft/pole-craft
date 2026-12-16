@@ -75,8 +75,8 @@ The `polecraft mesh` command (`polecraft/cli.py`) runs steps 1 to 3 and
 saves a picture with `polecraft/plot.py`. `polecraft/timing.py` times the
 stages. `examples/mesh_a_design.py` does the same from Python.
 
-The `polecraft solve` command runs all six steps and saves a picture of
-the field, with a formula steel and a stand-in magnet.
+`polecraft solve` runs all six steps with stand-in materials and draws
+the field; `polecraft report` runs studies and writes a report.
 
 ## What each package does
 

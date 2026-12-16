@@ -26,6 +26,7 @@ from polecraft.validation import DesignError, Problem, Section, StrictLoader
 
 FORMAT_VERSION = 1
 CONNECTIONS = ("star", "delta")
+REPORT_FORMATS = ("md", "pdf")
 # Temperatures a design may give, in degrees Celsius. A sanity bound, set by
 # where the straight line for copper resistance about 20 C is still
 # reasonable: it reaches zero resistance at about -234 C. It is not a range
@@ -91,6 +92,18 @@ class Steel:
 
 
 @dataclass(frozen=True)
+class Report:
+    """Where ``polecraft report`` writes, unless its options say otherwise.
+
+    ``path`` is a folder, relative to the design file's folder unless it is
+    absolute; None puts the report in the folder the command is run from.
+    """
+
+    format: str = "md"  # one of REPORT_FORMATS
+    path: str | None = None
+
+
+@dataclass(frozen=True)
 class Design:
     """A complete, checked motor design."""
 
@@ -103,6 +116,7 @@ class Design:
     magnet: Magnet
     winding: Winding
     steel: Steel
+    report: Report | None = None  # the optional report group; None when the file has none
     # Advice found while loading; not part of the design itself.
     warnings: tuple[Problem, ...] = field(default=(), compare=False, repr=False)
 
@@ -294,6 +308,14 @@ def design_from_dict(data: Any, source: str | None = None) -> Design:
                 "check the value",
             )
 
+    report = None
+    if isinstance(data, dict) and "report" in data:
+        block = root.section("report")
+        report = dict(
+            format=block.text("format", default="md", choices=REPORT_FORMATS),
+            path=block.text("path", default=None),
+        )
+
     root.finish()
     if problems:
         raise DesignError(problems, source, warnings)
@@ -317,6 +339,7 @@ def design_from_dict(data: Any, source: str | None = None) -> Design:
         magnet=Magnet(**magnet),
         winding=Winding(**winding),
         steel=Steel(**steel),
+        report=None if report is None else Report(**report),
     )
     winding_problems = _check_slot_fill(design, warnings)
     if winding_problems:
@@ -394,8 +417,11 @@ def design_to_dict(design: Design) -> dict[str, Any]:
     """The design as a nested dict with the same layout as a design file.
 
     Defaults are written out, so ``design_from_dict(design_to_dict(d)) == d``.
-    Warnings are not part of the design and are left out.
+    Warnings are not part of the design and are left out, and so is a
+    report group the file did not have.
     """
     data = dataclasses.asdict(design)
     del data["warnings"]
+    if data["report"] is None:
+        del data["report"]
     return data
