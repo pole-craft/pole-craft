@@ -3,13 +3,14 @@
 import math
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 from polecraft.core.materials import AIR, COPPER, MU0, FrohlichSteel, LinearMaterial, Magnet
-from polecraft.core.problem import Gap, Problem, _rotor_is_outside, build_problem
+from polecraft.core.problem import Gap, MeshMismatch, Problem, _rotor_is_outside, build_problem
 
 SQUARE = np.array([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]])
 TWO_TRIANGLES = np.array([[0, 1, 2], [0, 2, 3]])
@@ -653,3 +654,75 @@ def test_a_uniform_stacked_block_carries_the_mean_flux_density() -> None:
     b_steel = STEEL.flux_density(h)
     b_stack = k * b_steel + (1.0 - k) * MU0 * h
     assert stack.field_strength(b_stack) == pytest.approx(h, rel=1e-10)
+
+
+@pytest.mark.parametrize(
+    "invalid_label",
+    [-1, "upper_bound"],
+)
+def test_build_problem_rejects_invalid_triangle_region(reference, invalid_label):
+    mesh = reference["mesh"]
+
+    if invalid_label == "upper_bound":
+        invalid_label = len(mesh.region_names)
+
+    corrupted_regions = mesh.triangle_region.copy()
+    corrupted_regions[0] = invalid_label
+
+    corrupted_mesh = replace(
+        mesh,
+        triangle_region=corrupted_regions,
+    )
+
+    with pytest.raises(MeshMismatch, match="invalid labels"):
+        build_problem(
+            reference["machine"],
+            corrupted_mesh,
+            MATERIALS,
+        )
+
+
+def test_a_label_past_the_air_gap_is_refused(reference: dict) -> None:
+    mesh = reference["mesh"]
+    band_label = mesh.region_names.index("band")
+    band_triangles = np.flatnonzero(mesh.triangle_region == band_label)
+    assert len(band_triangles) > 0
+
+    corrupted_regions = mesh.triangle_region.copy()
+    corrupted_regions[band_triangles[0]] = len(mesh.region_names)
+
+    corrupted_mesh = replace(
+        mesh,
+        triangle_region=corrupted_regions,
+    )
+
+    with pytest.raises(MeshMismatch, match="invalid labels"):
+        build_problem(reference["machine"], corrupted_mesh, MATERIALS)
+
+
+def test_build_problem_rejects_wrong_number_of_triangle_region_labels(reference):
+    mesh = reference["mesh"]
+    corrupted_mesh = replace(
+        mesh,
+        triangle_region=mesh.triangle_region[:-1].copy(),
+    )
+
+    with pytest.raises(MeshMismatch, match="exactly one label per triangle"):
+        build_problem(reference["machine"], corrupted_mesh, MATERIALS)
+
+
+def test_build_problem_rejects_non_integer_triangle_region_labels(reference):
+    mesh = reference["mesh"]
+    corrupted_mesh = replace(
+        mesh,
+        triangle_region=mesh.triangle_region.astype(float),
+    )
+
+    with pytest.raises(MeshMismatch, match="integer dtype"):
+        build_problem(reference["machine"], corrupted_mesh, MATERIALS)
+
+
+def test_build_problem_accepts_unchanged_valid_mesh(reference):
+    problem = build_problem(reference["machine"], reference["mesh"], MATERIALS)
+
+    assert len(problem.triangle_material) == len(reference["mesh"].triangles)

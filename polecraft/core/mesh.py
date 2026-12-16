@@ -115,6 +115,29 @@ class Mesh:
         return np.min(angles, axis=0)
 
 
+def validate_triangle_regions(mesh: Mesh) -> None:
+    """Check that every triangle has one valid integer region label."""
+    labels = mesh.triangle_region
+
+    if labels.ndim != 1 or len(labels) != len(mesh.triangles):
+        raise ValueError(
+            "mesh triangle_region must contain exactly one label per triangle "
+            "in a one-dimensional array"
+        )
+
+    if not np.issubdtype(labels.dtype, np.integer):
+        raise ValueError(
+            f"mesh triangle_region must have an integer dtype, got {labels.dtype}"
+        )
+
+    invalid = np.unique(labels[(labels < 0) | (labels >= len(mesh.region_names))])
+    if invalid.size:
+        raise ValueError(
+            f"mesh triangle_region contains invalid labels {invalid.tolist()}; "
+            f"valid range is 0 to {len(mesh.region_names) - 1}"
+        )
+
+
 def require_gmsh() -> ModuleType:
     """The Gmsh module, or an ImportError that says how to get it.
 

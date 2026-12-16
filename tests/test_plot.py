@@ -139,6 +139,42 @@ def test_each_triangle_is_drawn_in_the_colour_of_its_region(
         assert pixel_colour(figure, *centre) == channels(expected[name]), name
 
 
+@pytest.mark.parametrize("invalid_label", [-1, 4])
+def test_draw_mesh_rejects_out_of_range_triangle_region_labels(
+    mesh: Mesh, geometry: Geometry, invalid_label: int
+) -> None:
+    corrupted_regions = mesh.triangle_region.copy()
+    corrupted_regions[0] = invalid_label
+    corrupted_mesh = dataclasses.replace(mesh, triangle_region=corrupted_regions)
+
+    with pytest.raises(ValueError, match="invalid labels"):
+        draw_mesh(corrupted_mesh, geometry)
+
+
+def test_draw_mesh_rejects_wrong_number_of_triangle_region_labels(
+    mesh: Mesh, geometry: Geometry
+) -> None:
+    corrupted_mesh = dataclasses.replace(
+        mesh,
+        triangle_region=mesh.triangle_region[:-1].copy(),
+    )
+
+    with pytest.raises(ValueError, match="exactly one label per triangle"):
+        draw_mesh(corrupted_mesh, geometry)
+
+
+def test_draw_mesh_rejects_non_integer_triangle_region_labels(
+    mesh: Mesh, geometry: Geometry
+) -> None:
+    corrupted_mesh = dataclasses.replace(
+        mesh,
+        triangle_region=mesh.triangle_region.astype(float),
+    )
+
+    with pytest.raises(ValueError, match="integer dtype"):
+        draw_mesh(corrupted_mesh, geometry)
+
+
 def test_picture_is_in_millimetres_with_equal_scales(mesh: Mesh, geometry: Geometry) -> None:
     axes = draw_mesh(mesh, geometry, title="Test motor").axes[0]
     assert axes.get_aspect() == 1.0

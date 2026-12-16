@@ -26,6 +26,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from polecraft.core.materials import AIR, COPPER, REFERENCE_TEMPERATURE, Magnet, Material
+from polecraft.core.mesh import validate_triangle_regions
 
 if TYPE_CHECKING:
     from polecraft.design import Design
@@ -432,6 +433,11 @@ def _geometry_of(machine: Machine, mesh: Mesh) -> Geometry:
     a mesh of another design; it cannot tell two designs apart that differ
     by less than a few percent in every region.
     """
+    try:
+        validate_triangle_regions(mesh)
+    except ValueError as error:
+        raise MeshMismatch(str(error)) from error
+
     names: Sequence[str] = mesh.region_names[:-1]  # the last name is the band
     radius = np.hypot(mesh.nodes[:, 0], mesh.nodes[:, 1])
     for full in (False, True):
