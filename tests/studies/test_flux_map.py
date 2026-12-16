@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from polecraft.core.materials import LossRangeWarning, Magnet, load_material
+from polecraft.core.problem import MagnetTemperatureWarning
 from polecraft.studies.flux_map import (
     FluxMap,
     current_and_advance,
@@ -254,6 +255,20 @@ def test_workers_are_not_sent_the_map_settings_when_they_start(small: dict, solv
         np.testing.assert_array_equal(getattr(batched, name), getattr(solved, name)[:2, :2])
 
 
+def test_warnings_raised_in_workers_reach_the_caller(small: dict) -> None:
+    # The design's magnet is at 80 C and this magnet has no temperature
+    # coefficient, so every point warns; the points are solved in workers.
+    def raised(workers: int) -> set:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            flux_map(small["machine"], small["mesh"], MATERIALS, D_AXIS[:2], Q_AXIS[:2], points=2, workers=workers)
+        return {(w.category, str(w.message)) for w in caught}
+
+    looped = raised(1)
+    assert any(category is MagnetTemperatureWarning for category, _ in looped)
+    assert raised(2) == looped
+
+
 @pytest.mark.parametrize("workers_start", [True, False])
 def test_a_pool_that_breaks_before_any_point_finishes(small: dict, monkeypatch, workers_start) -> None:
     from polecraft.studies import flux_map as module
@@ -375,3 +390,12 @@ def test_operating_point_with_losses_matches_the_core_loss_study(small: dict) ->
         assert np.array_equal(point.fit_range.beyond(other), at.beyond_fit)
     with pytest.raises(ValueError, match="points must be at least 8"):
         operating_point(small["machine"], small["mesh"], MATERIALS, 0.0, 1.0, 6, losses=losses)
+
+
+def test_a_warning_from_many_workers_is_shown_once(small: dict) -> None:
+    # Under the default filter a looped map shows each distinct warning once;
+    # the points of a batched map raise it in several processes.
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("default")
+        flux_map(small["machine"], small["mesh"], MATERIALS, D_AXIS[:2], Q_AXIS[:2], points=2, workers=2)
+    assert sum(w.category is MagnetTemperatureWarning for w in caught) == 1

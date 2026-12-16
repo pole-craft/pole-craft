@@ -35,6 +35,19 @@ REFERENCE_TEMPERATURE = 20.0
 ABSOLUTE_ZERO = -273.15  # degrees Celsius
 
 
+@dataclass(frozen=True)
+class Origin:
+    """The library entry a material model was loaded from.
+
+    ``placeholder`` is True for an entry that stands in for real data, so
+    that a report can say its results are not those of a real material. A
+    model made by hand has no origin (None).
+    """
+
+    name: str
+    placeholder: bool
+
+
 def _check_stacking(model: object, factor: float) -> None:
     """Refuse a factor out of range, or a model that is a stack already."""
     if not (math.isfinite(factor) and 0.0 < factor <= 1.0):
@@ -117,6 +130,7 @@ class Magnet:
     intrinsic_coercivity: float | None = None  # Hcj in A/m at 20 C
     intrinsic_coercivity_coefficient: float | None = None  # per kelvin
     knee_ratio: float | None = None  # Hk / Hcj, taken as the same at every temperature
+    origin: Origin | None = field(default=None, compare=False, repr=False)  # library entry
 
     def __post_init__(self) -> None:
         if not (math.isfinite(self.remanence) and self.remanence >= 0.0):
@@ -362,6 +376,7 @@ class BHCurve:
         _check_table(self.b, self.h)
         self.stacking = 1.0  # stacking factor this curve was made with; 1 is solid
         self.solid: BHCurve | None = None  # the curve before stacking
+        self.origin: Origin | None = None  # the library entry, if loaded from one
 
         width = np.diff(self.b)
         secant = np.diff(self.h) / width
@@ -418,7 +433,7 @@ class BHCurve:
         _check_stacking(self, factor)
         saturation = None if self.saturation is None else factor * self.saturation
         stack = BHCurve(factor * self.b + (1.0 - factor) * MU0 * self.h, self.h, saturation)
-        stack.stacking, stack.solid = factor, self
+        stack.stacking, stack.solid, stack.origin = factor, self, self.origin
         return stack
 
     @property
@@ -510,6 +525,7 @@ class Conductor:
     temperature_coefficient: float  # per kelvin, linear about 20 C
     density: float  # kg/m^3
     specific_heat: float | None = None  # J/(kg K)
+    origin: Origin | None = field(default=None, compare=False, repr=False)  # library entry
 
     def __post_init__(self) -> None:
         for name in ("resistivity", "temperature_coefficient", "density"):
@@ -639,13 +655,21 @@ def load_material(name: str) -> BHCurve | Magnet | Conductor:
     """Load a material from the library by name.
 
     Returns a ``BHCurve`` for a steel, a ``Magnet`` for a magnet grade and a
-    ``Conductor`` for a conductor. Raises ValueError for a name that is not
-    in the library or a file with a missing or impossible field.
+    ``Conductor`` for a conductor, each with its ``origin``: the entry's name
+    and whether the entry is a placeholder (``placeholder: true`` in the
+    file). Raises ValueError for a name that is not in the library or a file
+    with a missing or impossible field.
     """
     data = _read_entry(name)
+    placeholder = data.get("placeholder", False)
+    if not isinstance(placeholder, bool):
+        raise ValueError(
+            f"material file {name}.yaml: 'placeholder' must be true or false, not {placeholder!r}"
+        )
+    origin = Origin(name=name, placeholder=placeholder)
     kind = data["kind"]
     if kind == "magnet":
-        return _magnet(data, name)
+        return dataclasses.replace(_magnet(data, name), origin=origin)
     if kind == "conductor":
         heat = None
         if "specific_heat_J_per_kg_K" in data:
@@ -655,8 +679,11 @@ def load_material(name: str) -> BHCurve | Magnet | Conductor:
             temperature_coefficient=_number(data, "temperature_coefficient_per_K", name),
             density=_number(data, "density_kg_m3", name),
             specific_heat=heat,
+            origin=origin,
         )
-    return _steel(data, name)
+    steel = _steel(data, name)
+    steel.origin = origin
+    return steel
 
 
 def _magnet(data: dict, name: str) -> Magnet:

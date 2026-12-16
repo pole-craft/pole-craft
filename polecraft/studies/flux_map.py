@@ -50,6 +50,7 @@ from __future__ import annotations
 import concurrent.futures
 import math
 import time
+import warnings
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Mapping
@@ -460,8 +461,12 @@ def flux_map(
                     pool.submit(_point_in_worker, float(d_axis[row]), float(q_axis[column])): (row, column)
                     for row, column in grid
                 }
+                shown: dict = {}  # with the default filter, each distinct warning once, as in one process
                 for future in concurrent.futures.as_completed(futures):
-                    point, spent = future.result()
+                    point, spent, raised = future.result()
+                    for category, message, filename, lineno in raised:
+                        # As if raised here, so the caller's filters and records see it.
+                        warnings.warn_explicit(message, category, filename, lineno, registry=shown)
                     place(*futures[future], point)
                     placed += 1
                     for name, seconds in spent.stages:
@@ -521,6 +526,13 @@ def _start_worker(path: str) -> None:
     _WORKER_SETTINGS.update(read_shared(path))
 
 
-def _point_in_worker(i_d: float, i_q: float) -> tuple[OperatingPoint, Timings]:
+def _point_in_worker(
+    i_d: float, i_q: float
+) -> tuple[OperatingPoint, Timings, list[tuple[type[Warning], str, str, int]]]:
+    """Solve one point; its warnings go back to the caller, which a worker's own would not."""
     timings = Timings()
-    return _solve_point(_WORKER_SETTINGS, i_d, i_q, timings), timings
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        point = _solve_point(_WORKER_SETTINGS, i_d, i_q, timings)
+    raised = [(w.category, str(w.message), w.filename, w.lineno) for w in caught]
+    return point, timings, raised

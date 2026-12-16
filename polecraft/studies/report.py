@@ -1,19 +1,27 @@
 """Reports: comparison tables, trade-off plots and a one-page design report.
 
 These work on the results of a sweep (``polecraft.studies.sweep``) or on the
-results of one design. They do no field solves.
+results of one design. They do no field solves, except the demagnetisation
+check that ``design_report`` runs when it is given what it needs.
 
 The trade-off set (also called the Pareto front) holds the cases that no
 other case beats: a case is dropped when another is at least as good in
 every objective and better in one. Each objective is named with the
 direction that is better, ``"max"`` or ``"min"``.
+
+A one-page report is often read on its own, so it carries its own caveats:
+a notice at the top when the results come from placeholder or hand-made
+materials, the warnings raised while computing them (collected with
+``collect_warnings``), and the margin of the magnets to demagnetisation.
 """
 
 from __future__ import annotations
 
 import math
+import warnings
+from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Iterator, Mapping, Sequence
 
 from polecraft.design import Design, design_to_dict
 from polecraft.studies.sweep import FIXED_COLUMNS, CaseResult, Sweep
@@ -21,9 +29,15 @@ from polecraft.studies.sweep import FIXED_COLUMNS, CaseResult, Sweep
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
 
+    from polecraft.core.materials import Material
+    from polecraft.core.mesh import Mesh
+    from polecraft.machines.base import Machine
+    from polecraft.studies.demagnetisation import Demagnetisation
+
 __all__ = [
     "trade_off_set", "trade_off", "comparison_table", "write_table",
-    "draw_trade_off", "plot_trade_off", "design_report", "write_design_report",
+    "draw_trade_off", "plot_trade_off", "WarningLog", "collect_warnings",
+    "design_report", "write_design_report",
 ]
 
 SENSES = ("max", "min")
@@ -32,6 +46,55 @@ MATERIALS_NOT_GIVEN = (
     "The materials the results were computed with were not given; the grade names in the "
     "design above may not be the ones that were solved."
 )
+NOTICE = "Not the figures of a real motor"
+WARNINGS_NOT_COLLECTED = (
+    "Warnings raised while computing were not collected: run the studies inside "
+    "collect_warnings() and give its log to the report as raised."
+)
+DEMAGNETISATION_NOT_CHECKED = (
+    "Not checked: give the check's result as demagnetisation, or the materials, the machine, "
+    "a mesh and the peak phase current to check at (demagnetisation_current)."
+)
+
+
+class WarningLog:
+    """Warnings raised while computing, one entry for each kind and message, with a count."""
+
+    def __init__(self) -> None:
+        self._counts: dict[tuple[str, str], int] = {}
+
+    def add(self, category: type[Warning], message: str) -> None:
+        """Count one warning."""
+        key = (category.__name__, message)
+        self._counts[key] = self._counts.get(key, 0) + 1
+
+    @property
+    def entries(self) -> tuple[tuple[str, str, int], ...]:
+        """(kind, message, times raised), in the order first raised."""
+        return tuple((name, message, count) for (name, message), count in self._counts.items())
+
+
+@contextmanager
+def collect_warnings() -> Iterator[WarningLog]:
+    """Collect the warnings raised inside the block, for ``design_report``.
+
+    Every warning is counted, even one the filters would show only once.
+    When the block ends they are shown again as the caller's filters say,
+    so collecting hides nothing. Warnings raised in the worker processes of
+    ``flux_map`` reach the block; those of a sweep's worker processes do
+    not.
+    """
+    log = WarningLog()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        try:
+            yield log
+        finally:
+            records = list(caught)
+    registry: dict = {}
+    for record in records:
+        log.add(record.category, str(record.message))
+        warnings.warn_explicit(record.message, record.category, record.filename, record.lineno, registry=registry)
 
 
 def _check_objectives(objectives: Mapping[str, str], at_least: int = 1) -> None:
@@ -271,30 +334,45 @@ def design_report(
     units: Mapping[str, str] | None = None,
     figures: Sequence[str | Path] = (),
     notes: Sequence[str] = (),
-    materials: Mapping[str, str] | None = None,
+    materials: Mapping[str, Material] | None = None,
+    raised: WarningLog | None = None,
+    demagnetisation: Demagnetisation | None = None,
+    machine: Machine | None = None,
+    mesh: Mesh | None = None,
+    demagnetisation_current: float | None = None,
 ) -> str:
     """A one-page Markdown report of a design and its results.
 
     It lists the design by group, the materials the results were computed
     with, the results with their ``units`` (a name to unit text map, for
-    example ``{"torque_Nm": "N m"}``), any warnings the design file raised,
-    then ``notes`` and the pictures ``figures`` (file names, linked as they
-    are given). ``results`` can be the results of a sweep case, a number or
-    text for each name.
+    example ``{"torque_Nm": "N m"}``), the margin of the magnets to
+    demagnetisation, the warnings raised while computing and those of the
+    design file, then ``notes`` and the pictures ``figures`` (file names,
+    linked as they are given). ``results`` can be the results of a sweep
+    case, a number or text for each name.
 
-    The grade names in the design file are not always the models that were
-    solved (a study takes its materials as an argument), so ``materials``
-    maps each part to a text naming what was used, for example
-    ``{"steel": "M270-35A", "magnet": "N42 at 80 C"}``. Without it the
-    report says that the materials were not given.
+    ``materials`` is the grade-name to model map the studies were given.
+    The grade names in the design file are not always the models solved, so
+    the report describes each part from its model, and puts a notice at the
+    top when any of them is a library placeholder or was made by hand, or
+    when ``materials`` is not given. ``raised`` is the log of
+    ``collect_warnings`` around the studies.
+
+    The demagnetisation line is from ``demagnetisation``, the result of
+    ``polecraft.studies.demagnetisation``, or else from that check run here
+    at the design's magnet temperature, at ``demagnetisation_current`` (peak
+    phase current, A) all along -d, for ``machine`` (the design's) on
+    ``mesh`` with ``materials``. Where
+    the magnet's model lacks the data the check needs, the line says so.
+
+    Raises ValueError when ``materials`` lacks a model for a grade the
+    design names, or gives a name in place of a model.
     """
     units = units or {}
-    if materials is not None:
-        for part, used in materials.items():
-            if not isinstance(used, str):
-                raise ValueError(f"material '{part}': name what was used with text, not {used!r}")
+    parts = None if materials is None else _solved_parts(design, materials)
     data = design_to_dict(design)
     lines = [f"# {title or f'{design.slots}-slot, {design.poles}-pole {design.type} design'}", ""]
+    lines += _notice(parts)
     lines += ["## Design", "", "| group | values |", "|---|---|"]
     top = {key: value for key, value in data.items() if not isinstance(value, dict)}
     lines.append("| machine | " + _cell(_pairs(top)) + " |")
@@ -302,9 +380,9 @@ def design_report(
         if isinstance(value, dict):
             lines.append(f"| {_cell(group)} | " + _cell(_pairs(value)) + " |")
     lines += ["", "## Materials used", ""]
-    if materials:
+    if parts is not None:
         lines += ["| part | material |", "|---|---|"]
-        lines += [f"| {_cell(part)} | {_cell(used)} |" for part, used in materials.items()]
+        lines += [f"| {_cell(part)} | {_cell(_described(model))} |" for part, _, model in parts]
     else:
         lines.append(MATERIALS_NOT_GIVEN)
     lines += ["", "## Results", "", "| result | value | unit |", "|---|---|---|"]
@@ -312,8 +390,17 @@ def design_report(
         lines.append(f"| {_cell(name)} | {_cell(_format(value))} | {_cell(units.get(name, ''))} |")
     if not results:
         lines.append("| (none) | | |")
+    line = _demagnetisation_line(design, materials, demagnetisation, machine, mesh, demagnetisation_current)
+    lines += ["", "## Demagnetisation", "", line]
+    lines += ["", "## Warnings while computing", ""]
+    if raised is None:
+        lines.append(WARNINGS_NOT_COLLECTED)
+    elif not raised.entries:
+        lines.append("None were raised.")
+    for name, message, count in raised.entries if raised is not None else ():
+        lines.append(f"- {name}, {count} times: {message}" if count > 1 else f"- {name}: {message}")
     if design.warnings:
-        lines += ["", "## Warnings", ""]
+        lines += ["", "## Design file warnings", ""]
         lines += [f"- {warning}" for warning in design.warnings]
     if notes:
         lines += ["", "## Notes", ""]
@@ -321,6 +408,102 @@ def design_report(
     for figure in figures:
         lines += ["", f"![{Path(figure).stem}]({Path(figure).as_posix()})"]
     return "\n".join(lines) + "\n"
+
+
+def _solved_parts(design: Design, materials: Mapping[str, Material]) -> list[tuple[str, str, Material]]:
+    """(part, grade name, model) for the steel of each part and the magnet."""
+    named = (
+        ("stator steel", "stator steel", design.steel.stator),
+        ("rotor steel", "rotor steel", design.steel.rotor),
+        ("magnet", "magnet grade", design.magnet.material),
+    )
+    parts = []
+    for part, kind, name in named:
+        if name not in materials:
+            raise ValueError(f"materials has no model for the {kind} '{name}' the design names")
+        model = materials[name]
+        if isinstance(model, str):
+            raise ValueError(
+                f"materials['{name}']: give the model the results were computed with, not {model!r}"
+            )
+        parts.append((part, name, model))
+    return parts
+
+
+def _described(model: Material) -> str:
+    """Where a model came from, in words."""
+    origin = getattr(model, "origin", None)
+    if origin is None:
+        return f"a {type(model).__name__} model given by hand, not from the material library"
+    if origin.placeholder:
+        return f"{origin.name}, a placeholder in the material library, not real data"
+    return f"{origin.name}, from the material library"
+
+
+def _notice(parts: list[tuple[str, str, Material]] | None) -> list[str]:
+    """The notice at the top of a report whose materials are not known to be real data."""
+    if parts is None:
+        return [
+            f"> **{NOTICE} until checked.** The materials the results were computed with were "
+            "not given, so this report cannot say whether they are real data.",
+            "",
+        ]
+    stand_ins = [
+        (part, model) for part, _, model in parts
+        if getattr(model, "origin", None) is None or model.origin.placeholder
+    ]
+    if not stand_ins:
+        return []
+    lines = [f"> **{NOTICE}.** Some materials the results were computed with are stand-ins:", ">"]
+    lines += [f"> - {part}: {_described(model)}" for part, model in stand_ins]
+    lines += [">", "> Use the results to compare designs, not to judge a motor.", ""]
+    return lines
+
+
+def _demagnetisation_line(
+    design: Design,
+    materials: Mapping[str, Material] | None,
+    result: Demagnetisation | None,
+    machine: Machine | None,
+    mesh: Mesh | None,
+    current: float | None,
+) -> str:
+    """One line on the magnets' margin to the knee, checked here if need be and possible."""
+    from polecraft.core.materials import Magnet
+
+    temperature = design.magnet.temperature_C
+    if result is None:
+        if materials is None or machine is None or mesh is None or current is None:
+            return DEMAGNETISATION_NOT_CHECKED
+        magnet = materials[design.magnet.material]
+        if not isinstance(magnet, Magnet):
+            return f"Not checked: the magnet's model is a {type(magnet).__name__}, not a Magnet."
+        try:
+            # The data the check needs, before any solve.
+            magnet.knee_field(temperature)
+        except ValueError as error:
+            return f"Not checked: {error}."
+        if machine.design != design:
+            raise ValueError("the machine given for the demagnetisation check is not that of the design")
+        from polecraft.studies.demagnetisation import demagnetisation
+
+        try:
+            result = demagnetisation(machine, mesh, materials, current, advance=math.pi / 2)
+        except ValueError as error:
+            return f"Not checked: {error}."
+    share = result.worst / result.knee
+    line = (
+        f"Checked at {result.temperature:g} C, {result.current:g} A peak, current advance "
+        f"{math.degrees(result.advance):g} degrees: the worst demagnetising field is "
+        f"{100.0 * share:.0f} % of the knee field Hk"
+    )
+    if result.flagged:
+        line += f"; {100.0 * result.share_beyond:.0f} % of the magnet area passes the knee."
+    else:
+        line += f", a margin of {100.0 * result.margin:.0f} %; no part of the magnets passes the knee."
+    if result.temperature != temperature:
+        line += f" (the design's magnet temperature is {temperature:g} C)"
+    return line
 
 
 def _pairs(group: Mapping[str, Any], prefix: str = "") -> str:

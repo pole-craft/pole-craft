@@ -1,14 +1,20 @@
 """Reports: the trade-off set, comparison tables, the trade-off picture and the design report."""
 
 import csv
+import dataclasses
 import math
+import warnings
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from polecraft.core.materials import LossRangeWarning, Magnet, Origin, load_material
 from polecraft.design import load_design
+from polecraft.studies.demagnetisation import Demagnetisation
+from polecraft.studies.flux_map import FluxMap
 from polecraft.studies.report import (
+    collect_warnings,
     comparison_table,
     design_report,
     draw_trade_off,
@@ -19,6 +25,8 @@ from polecraft.studies.report import (
     write_table,
 )
 from polecraft.studies.sweep import CaseResult, Sweep
+from polecraft.studies.torque_speed import torque_speed
+from polecraft.timing import Timings
 
 ROOT = Path(__file__).resolve().parents[2]
 OBJECTIVES = {"torque": "max", "loss": "min"}
@@ -263,7 +271,7 @@ def test_the_report_holds_the_design_the_results_and_the_units(design):
     assert "| ok | yes |  |" in text
     assert "- checked at 80 C" in text
     assert "![front](figures/front.png)" in text
-    assert "## Warnings" not in text  # the design has none
+    assert "## Design file warnings" not in text  # the design has none
 
 
 def test_the_title_and_no_results_are_handled(design):
@@ -293,7 +301,6 @@ def test_a_sweep_case_can_be_reported(design):
     assert "| loss | 1 |  |" in text
 
 
-
 def test_an_objective_that_is_not_a_result_is_refused():
     # A swept value or a column of the table is in the sweep's columns but is
     # not a result, so it cannot rank the cases.
@@ -305,15 +312,56 @@ def test_an_objective_that_is_not_a_result_is_refused():
             comparison_table(sweep, objectives={"torque": "max", name: "min"})
 
 
+# Materials, and the notice when they are stand-ins
+
+PLACEHOLDERS = {
+    "M270-35A": load_material("generic_35A_placeholder"),
+    "N42SH": load_material("generic_NdFeB_placeholder"),
+}
+# The library has no real magnet grade yet: a model that says it came from one.
+REAL_MAGNET = Magnet(1.2, remanence_coefficient=-0.0012, origin=Origin("N42SH", placeholder=False))
+REAL = {"M270-35A": load_material("M270-35A"), "N42SH": REAL_MAGNET}
+
+
+def notice(text):
+    """The notice above the design, or None."""
+    top = text[: text.index("## Design")]
+    return top if "Not the figures of a real motor" in top else None
+
+
 def test_the_materials_used_are_listed(design):
-    used = {"steel": "M270-35A, library curve", "magnet": "N42 at 80 C"}
-    text = design_report(design, {"torque_Nm": 1.0}, materials=used)
+    text = design_report(design, {"torque_Nm": 1.0}, materials=REAL)
     assert "## Materials used" in text
-    assert "| steel | M270-35A, library curve |" in text
-    assert "| magnet | N42 at 80 C |" in text
-    assert "not given" not in text
+    assert "| stator steel | M270-35A, from the material library |" in text
+    assert "| rotor steel | M270-35A, from the material library |" in text
+    assert "| magnet | N42SH, from the material library |" in text
     # The section comes before the results it describes.
     assert text.index("## Materials used") < text.index("## Results")
+
+
+def test_real_materials_give_no_notice(design):
+    assert notice(design_report(design, {"torque_Nm": 1.0}, materials=REAL)) is None
+
+
+def test_placeholders_give_a_notice_at_the_top(design):
+    text = design_report(design, {"torque_Nm": 1.0}, materials=PLACEHOLDERS)
+    top = notice(text)
+    assert top is not None
+    assert "generic_35A_placeholder" in top and "generic_NdFeB_placeholder" in top
+    assert "| magnet | generic_NdFeB_placeholder, a placeholder in the material library, not real data |" in text
+
+
+def test_the_notice_follows_the_solved_materials_not_the_grade_names(design):
+    # The design names M270-35A and N42SH. Real steel was solved, with a magnet made by hand.
+    solved = {"M270-35A": load_material("M270-35A"), "N42SH": Magnet(1.2)}
+    top = notice(design_report(design, {}, materials=solved))
+    assert top is not None
+    assert "magnet" in top and "by hand" in top
+    assert "steel" not in top
+    # A placeholder model given under the real grade's name is still found.
+    solved = {"M270-35A": load_material("generic_35A_placeholder"), "N42SH": REAL_MAGNET}
+    top = notice(design_report(design, {}, materials=solved))
+    assert "generic_35A_placeholder" in top and "magnet" not in top
 
 
 def test_a_report_without_materials_says_so(design):
@@ -323,19 +371,164 @@ def test_a_report_without_materials_says_so(design):
         "The materials the results were computed with were not given; the grade names in the "
         "design above may not be the ones that were solved." in text
     )
+    top = notice(text)
+    assert top is not None and "not given" in top
 
 
-def test_materials_must_be_named_with_text(design):
-    with pytest.raises(ValueError, match="material 'magnet'.*text"):
-        design_report(design, {}, materials={"magnet": 1.2})
+def test_materials_must_be_the_models_solved(design):
+    with pytest.raises(ValueError, match="'N42SH'.*model.*not 'N42 at 80 C'"):
+        design_report(design, {}, materials={**REAL, "N42SH": "N42 at 80 C"})
+    with pytest.raises(ValueError, match="no model for the magnet grade 'N42SH'"):
+        design_report(design, {}, materials={"M270-35A": load_material("M270-35A")})
 
 
 def test_a_bar_in_a_report_cell_is_escaped(design):
-    text = design_report(
-        design,
-        {"ratio|x": "a|b"},
-        units={"ratio|x": "N m|A"},
-        materials={"magnet": "N42 | 80 C"},
-    )
+    text = design_report(design, {"ratio|x": "a|b"}, units={"ratio|x": "N m|A"})
     assert "| ratio\\|x | a\\|b | N m\\|A |" in text
-    assert "| magnet | N42 \\| 80 C |" in text
+
+
+# Warnings raised while computing
+
+
+def test_warnings_are_collected_merged_and_counted():
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # for what collect_warnings shows again afterwards
+        with collect_warnings() as raised:
+            for _ in range(3):
+                warnings.warn("beyond the fit", LossRangeWarning)
+            warnings.warn("a different one", UserWarning)
+    assert raised.entries == (
+        ("LossRangeWarning", "beyond the fit", 3),
+        ("UserWarning", "a different one", 1),
+    )
+
+
+def test_collected_warnings_are_still_shown():
+    with pytest.warns(UserWarning, match="still shown"):
+        with collect_warnings():
+            warnings.warn("still shown", UserWarning)
+
+
+def test_the_report_lists_the_warnings_raised(design):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        with collect_warnings() as raised:
+            for _ in range(2):
+                warnings.warn("beyond the fit", LossRangeWarning)
+    text = design_report(design, {}, raised=raised)
+    assert "## Warnings while computing" in text
+    assert "- LossRangeWarning, 2 times: beyond the fit" in text
+
+
+def test_a_report_says_when_warnings_were_not_collected_or_none_were_raised(design):
+    assert "were not collected" in design_report(design, {})
+    with collect_warnings() as raised:
+        pass
+    text = design_report(design, {}, raised=raised)
+    assert "were not collected" not in text
+    assert "None were raised." in text
+
+
+def test_a_warning_raised_inside_a_study_reaches_the_report(design):
+    # R I = 10 V against a 6 V limit: the study lowers the current and warns.
+    d_axis, q_axis = np.linspace(-20.0, 0.0, 5), np.linspace(0.0, 20.0, 5)
+    i_d, i_q = np.meshgrid(d_axis, q_axis, indexing="ij")
+    psi_d, psi_q = 0.02 + 1e-4 * i_d, 1e-4 * i_q
+    fmap = FluxMap(
+        d_currents=d_axis, q_currents=q_axis, pole_pairs=5, points=1,
+        d_linkage=psi_d, q_linkage=psi_q, torque=7.5 * (psi_d * i_q - psi_q * i_d), timings=Timings(),
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        with collect_warnings() as raised:
+            torque_speed(fmap, [0.0, 50.0], 6.0, 20.0, 0.5)
+    text = design_report(design, {}, raised=raised)
+    assert "- CurrentLimitWarning: " in text and "cannot drive 20 A" in text
+
+
+# Demagnetisation
+
+
+def checked(field, temperature=80.0, knee=1.0e6):
+    """A demagnetisation result made by hand: two magnet triangles of equal area."""
+    return Demagnetisation(
+        current=40.0, advance=math.pi / 2, temperature=temperature, remanence=1.1, knee=knee,
+        triangles=np.array([0, 1]), area=np.array([1.0, 1.0]), field=np.array(field),
+        flux_density=np.array([0.3, 0.2]), run=None,
+    )
+
+
+def demagnetisation_line(text):
+    section = text[text.index("## Demagnetisation") :].split("\n\n")[1]
+    return section
+
+
+def test_a_demagnetisation_result_is_reported(design):
+    line = demagnetisation_line(design_report(design, {}, demagnetisation=checked([5e5, 6e5])))
+    assert "at 80 C" in line and "40 A peak" in line and "advance 90 degrees" in line
+    assert "60 % of the knee field" in line and "margin of 40 %" in line
+    assert "no part of the magnets passes the knee" in line
+
+
+def test_a_magnet_past_the_knee_is_reported(design):
+    line = demagnetisation_line(design_report(design, {}, demagnetisation=checked([5e5, 1.2e6])))
+    assert "120 % of the knee field" in line
+    assert "50 % of the magnet area passes the knee" in line
+
+
+def test_a_check_at_another_temperature_says_so(design):
+    line = demagnetisation_line(design_report(design, {}, demagnetisation=checked([5e5, 6e5], 20.0)))
+    assert "at 20 C" in line and "the design's magnet temperature is 80 C" in line
+
+
+def test_without_a_check_the_report_says_how_to_get_one(design):
+    line = demagnetisation_line(design_report(design, {}))
+    assert line.startswith("Not checked")
+    assert "mesh" in line and "current" in line
+
+
+def test_a_magnet_without_coercivity_data_cannot_be_checked(design):
+    # The placeholder magnet has no intrinsic coercivity, so the check cannot run.
+    line = demagnetisation_line(
+        design_report(
+            design, {}, materials=PLACEHOLDERS, machine=object(), mesh=object(), demagnetisation_current=20.0
+        )
+    )
+    assert line.startswith("Not checked")
+    assert "intrinsic coercivity" in line
+
+
+def test_the_report_runs_the_check_when_it_can(design):
+    pytest.importorskip("gmsh", reason="meshing needs the optional Gmsh package")
+    from polecraft.core.mesh import build_mesh
+    from polecraft.machines import machine_for
+    from polecraft.studies.demagnetisation import demagnetisation
+
+    magnet = dataclasses.replace(
+        REAL_MAGNET, intrinsic_coercivity=1.6e6, intrinsic_coercivity_coefficient=-0.006, knee_ratio=0.9
+    )
+    materials = {"M270-35A": load_material("M270-35A"), "N42SH": magnet}
+    machine = machine_for(design)
+    mesh = build_mesh(machine.build_geometry(), size=1.0)
+    line = demagnetisation_line(
+        design_report(
+            design, {}, materials=materials, machine=machine, mesh=mesh, demagnetisation_current=20.0
+        )
+    )
+    direct = demagnetisation(machine, mesh, materials, 20.0, advance=math.pi / 2)
+    assert "at 80 C" in line and "20 A peak" in line
+    assert f"{100 * direct.worst / direct.knee:.0f} % of the knee field" in line
+
+
+def test_the_machine_for_the_check_must_be_that_of_the_design(design):
+    from polecraft.machines import machine_for
+
+    other = load_design(ROOT / "designs" / "qdd_outer_24s28p.yaml")
+    magnet = dataclasses.replace(
+        REAL_MAGNET, intrinsic_coercivity=1.6e6, intrinsic_coercivity_coefficient=-0.006, knee_ratio=0.9
+    )
+    with pytest.raises(ValueError, match="not that of the design"):
+        design_report(
+            design, {}, materials={**REAL, "N42SH": magnet}, machine=machine_for(other), mesh=object(),
+            demagnetisation_current=20.0,
+        )

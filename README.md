@@ -107,6 +107,8 @@ A sweep store is matched by its swept paths and base design only: delete or rena
 
 Core-loss results warn with `BeyondFitWarning` when part of the loss is in steel driven above the flux density the loss data reach at that frequency (for M270-35A, 1.5 T from 100 to 400 Hz); that part comes from the loss formula, not the measured tables. With M270-35A this is so for most runs in that range, and the maps carry the share.
 
+A one-page design report (`write_design_report`) carries its own caveats: give it the materials the studies were given and it puts a notice at the top when any is a placeholder or was made by hand; run the studies inside `collect_warnings()` and give it the log, and it lists the warnings they raised; and it states the magnets' margin to demagnetisation, or why that could not be checked (the placeholder magnet has no coercivity data).
+
 ## Examples
 
 Scripts in the [examples folder](https://github.com/pole-craft/pole-craft/tree/main/examples) of the repository, each run with `python examples/<name>`. They need version 0.0.2 or newer, which has the field solver; motor_over_a_cycle.py needs 0.0.3 or newer, magnet_temperature.py 0.0.4 or newer and torque_speed_and_efficiency.py 0.0.5 or newer.

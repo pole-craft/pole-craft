@@ -22,6 +22,7 @@
 # no datasheet to take them from.
 name: generic_NdFeB_placeholder
 kind: magnet
+placeholder: true  # a stand-in: reports say so
 description: Placeholder sintered NdFeB magnet. Not a datasheet value.
 source: none; stand-in numbers, not from any datasheet
 remanence_T: 1.2

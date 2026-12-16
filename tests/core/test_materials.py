@@ -23,6 +23,7 @@ from polecraft.core.materials import (
     LinearMaterial,
     LossRangeWarning,
     Magnet,
+    Origin,
     load_core_loss,
     load_material,
     material_names,
@@ -1476,3 +1477,54 @@ def test_specific_heat_is_optional_and_checked(
             Conductor(1.7e-8, 0.004, 8890.0, specific_heat=bad)
     with pytest.raises(ValueError, match="'specific_heat_J_per_kg_K'"):
         library_entry(CONDUCTOR + "specific_heat_J_per_kg_K: hot\n", tmp_path, monkeypatch)
+
+
+# Where a model came from
+
+
+def test_a_library_model_records_its_entry():
+    for name in ("M270-35A", "copper"):
+        model = load_material(name)
+        assert model.origin == Origin(name=name, placeholder=False)
+    for name in ("generic_35A_placeholder", "generic_NdFeB_placeholder"):
+        assert load_material(name).origin == Origin(name=name, placeholder=True)
+
+
+def test_every_entry_without_a_source_is_marked_as_a_placeholder():
+    # A real grade names where its numbers come from; an entry that names no
+    # source must say it is a stand-in, so that reports can tell.
+    for name in material_names():
+        text = resources.files("polecraft.data").joinpath("materials", f"{name}.yaml").read_text(
+            encoding="utf-8"
+        )
+        unsourced = yaml.safe_load(text)["source"].strip().lower().startswith("none")
+        assert load_material(name).origin.placeholder == unsourced, name
+
+
+def test_a_model_made_by_hand_has_no_origin():
+    assert Magnet(1.2).origin is None
+    assert BHCurve(*COARSE).origin is None
+    assert Conductor(1.7e-8, 0.004, 8890.0).origin is None
+
+
+def test_the_origin_survives_stacking_and_warming():
+    steel = load_material("M270-35A")
+    assert steel.stacked(0.95).origin == steel.origin
+    magnet = load_material("generic_NdFeB_placeholder")
+    assert magnet.at_temperature(80.0).origin == magnet.origin
+
+
+def test_the_origin_takes_no_part_in_equality():
+    # Two models with the same numbers are the same model, wherever they came from.
+    magnet = load_material("generic_NdFeB_placeholder")
+    assert Magnet(1.2, 1.05, remanence_coefficient=-0.0012) == magnet
+
+
+def test_the_placeholder_field_must_be_true_or_false(tmp_path, monkeypatch):
+    with pytest.raises(ValueError, match="'placeholder' must be true or false"):
+        library_entry(MAGNET + "placeholder: 1\n", tmp_path, monkeypatch)
+
+
+def test_an_entry_says_whether_it_is_a_placeholder(tmp_path, monkeypatch):
+    magnet = library_entry(MAGNET + "placeholder: true\n", tmp_path, monkeypatch)
+    assert magnet.origin == Origin(name="broken", placeholder=True)
