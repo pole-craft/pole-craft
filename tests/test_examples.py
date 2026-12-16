@@ -36,6 +36,13 @@ def run_example(repo_root: Path, name: str, folder: Path) -> subprocess.Complete
     )
 
 
+def only_magnet_temperature_warnings(stderr: str) -> bool:
+    """The examples' stand-in magnet has no temperature coefficient: Python's warning, twice a line."""
+    lines = stderr.splitlines()
+    warned = [line for line in lines if "MagnetTemperatureWarning: magnet temperature 80 C not applied" in line]
+    return bool(warned) and len(lines) == 2 * len(warned)
+
+
 def numbers(line: str) -> list[float]:
     return [float(text) for text in re.findall(r"[-+]?\d+\.?\d*(?:e[-+]?\d+)?", line)]
 
@@ -230,7 +237,7 @@ def needs_gmsh() -> None:
 def test_solve_a_motor_example(needs_gmsh: None, repo_root: Path, tmp_path: Path) -> None:
     done = run_example(repo_root, "solve_a_motor.py", tmp_path)
     assert done.returncode == 0, done.stderr
-    assert done.stderr == ""
+    assert only_magnet_temperature_warnings(done.stderr), done.stderr
     out = done.stdout
     lines = out.splitlines()
     assert lines[0] == "36 slots, 42 poles, placeholder steel and magnet"
@@ -256,7 +263,7 @@ def test_solve_a_motor_example(needs_gmsh: None, repo_root: Path, tmp_path: Path
 def test_torque_against_current_example(needs_gmsh: None, repo_root: Path, tmp_path: Path) -> None:
     done = run_example(repo_root, "torque_against_current.py", tmp_path)
     assert done.returncode == 0, done.stderr
-    assert done.stderr == ""
+    assert only_magnet_temperature_warnings(done.stderr), done.stderr
     lines = done.stdout.splitlines()
     assert "placeholder steel and magnet" in lines[0]
     rows = [numbers(line) for line in lines[3:8]]
@@ -277,7 +284,7 @@ def test_torque_against_current_example(needs_gmsh: None, repo_root: Path, tmp_p
 def test_motor_over_a_cycle_example(needs_gmsh: None, repo_root: Path, tmp_path: Path) -> None:
     done = run_example(repo_root, "motor_over_a_cycle.py", tmp_path)
     assert done.returncode == 0, done.stderr
-    assert done.stderr == ""  # the default mesh of this design is fine enough for its cogging
+    assert only_magnet_temperature_warnings(done.stderr), done.stderr
     lines = done.stdout.splitlines()
     assert lines[0] == "12 slots, 10 poles, placeholder steel and magnet"
     assert "One period is 6.0 degrees" in lines[2] and "360 / LCM(12, 10)" in lines[2]
@@ -349,8 +356,12 @@ def test_torque_speed_and_efficiency_example(
 ) -> None:
     done = run_example(repo_root, "torque_speed_and_efficiency.py", tmp_path)
     assert done.returncode == 0, done.stderr
-    assert done.stderr == ""  # the map's speeds keep the loss data inside its fitted range
+    # The map's speeds keep the frequency inside the loss data; the share of
+    # loss beyond the fitted flux density is printed, not warned.
+    assert done.stderr == ""
     lines = done.stdout.splitlines()
+    beyond = next(line for line in lines if "beyond the fitted flux density" in line)
+    assert 0.0 < numbers(beyond)[0] <= 100.0
     assert lines[0] == "12 slots, 10 poles, M270-35A steel, placeholder magnet generic_NdFeB_placeholder"
     # 24 V bus: 24 / sqrt 3 per star phase; 20 A in a terminal is 20 A in a star phase.
     assert numbers(lines[1])[2:] == pytest.approx([13.86, 20.0], abs=0.01)
@@ -396,7 +407,7 @@ def test_slice_against_whole_machine_example(
 ) -> None:
     done = run_example(repo_root, "slice_against_whole_machine.py", tmp_path)
     assert done.returncode == 0, done.stderr
-    assert done.stderr == ""
+    assert only_magnet_temperature_warnings(done.stderr), done.stderr
     lines = done.stdout.splitlines()
     assert lines[0] == "36 slots, 42 poles, placeholder steel and magnet"
     assert lines[1] == "repeats 6 times; the field in the next slice is reversed"
@@ -417,7 +428,7 @@ def test_choose_a_solver_example(needs_gmsh: None, repo_root: Path, tmp_path: Pa
 
     done = run_example(repo_root, "choose_a_solver.py", tmp_path)
     assert done.returncode == 0, done.stderr
-    assert done.stderr == ""  # a solver that is not installed is listed, not warned about
+    assert only_magnet_temperature_warnings(done.stderr), done.stderr
     lines = done.stdout.splitlines()
     assert any("placeholder steel and magnet" in line for line in lines)
     listed = [line.split(":")[0].strip() for line in lines[1 : 1 + len(known_solvers())]]
@@ -435,7 +446,7 @@ def test_choose_a_solver_example(needs_gmsh: None, repo_root: Path, tmp_path: Pa
 def test_picture_of_the_field_example(needs_gmsh: None, repo_root: Path, tmp_path: Path) -> None:
     done = run_example(repo_root, "picture_of_the_field.py", tmp_path)
     assert done.returncode == 0, done.stderr
-    assert done.stderr == ""
+    assert only_magnet_temperature_warnings(done.stderr), done.stderr
     lines = done.stdout.splitlines()
     assert 1.5 < numbers(lines[0])[0] < 3.0  # largest flux density, tesla
     assert lines[0].endswith("with placeholder steel and magnet")

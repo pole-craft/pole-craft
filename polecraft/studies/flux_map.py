@@ -39,7 +39,10 @@ Given the steel's loss data, the map also holds the core loss at each grid
 point (see ``polecraft.studies.core_loss``), from the same solves and one
 more at the end of the cycle. The field does not depend on speed, so the
 loss is kept as three numbers, h, e and x, that give it at any mechanical
-speed w as h w + e w^2 + x w^1.5 (hysteresis, eddy current, excess).
+speed w as h w + e w^2 + x w^1.5 (hysteresis, eddy current, excess). It
+also keeps each steel triangle's peak flux density and loss, so that
+``FluxMap.share_beyond_fit`` can tell, at any speed, how much of the loss is
+in steel above the flux density the loss data reach at that frequency.
 """
 
 from __future__ import annotations
@@ -47,6 +50,7 @@ from __future__ import annotations
 import concurrent.futures
 import math
 import time
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Mapping
 
@@ -57,8 +61,15 @@ from scipy.interpolate import RectBivariateSpline
 from polecraft.core.motion import solve_angles
 from polecraft.core.post import flux_linkage, torque
 from polecraft.core.problem import build_problem
-from polecraft.studies._parallel import process_pool, worker_count
-from polecraft.studies.core_loss import core_loss_of_run
+from polecraft.studies._parallel import (
+    MAIN_GUARD_HINT,
+    process_pool,
+    read_shared,
+    shared_file,
+    worker_count,
+    workers_start,
+)
+from polecraft.studies.core_loss import FitRange, core_loss_of_run
 from polecraft.studies.inductance import dq_components
 from polecraft.timing import Timings
 
@@ -94,6 +105,10 @@ class OperatingPoint:
     excess: float | None = None
     # Frequency range in Hz the loss coefficients were fitted over, if any.
     fitted_frequencies: tuple[float, float] | None = None
+    # Each steel triangle's peak flux density and loss at 1 rad/s, which tell
+    # how much of the loss at a speed is beyond the flux density the loss data
+    # reach at its frequency (``FitRange.share_beyond``); None without loss data.
+    fit_range: FitRange | None = None
 
 
 def operating_point(
@@ -107,7 +122,6 @@ def operating_point(
     timings: Timings | None = None,
     losses: Mapping[str, CoreLossData] | None = None,
     coefficients: Mapping[str, CoreLossCoefficients] | None = None,
-    stacking_factor: float | None = None,
 ) -> OperatingPoint:
     """Solve one operating point: means over ``points`` rotor angles of a cycle.
 
@@ -116,8 +130,8 @@ def operating_point(
     ``build_problem``, ``solver`` as for ``solve``; the time taken is added
     to ``timings`` if one is given.
 
-    With ``losses`` (and optionally ``coefficients`` and
-    ``stacking_factor``, all as for ``core_loss``) the core loss is found
+    With ``losses`` (and optionally ``coefficients``, both as for
+    ``core_loss``) the core loss is found
     too, which takes one more solve at the end of the cycle and at least 8
     points.
     """
@@ -149,16 +163,13 @@ def operating_point(
     )
     parts: dict[str, object] = {}
     if losses:
-        if stacking_factor is None:
-            stacking_factor = machine.design.steel.stacking_factor
-        loss = core_loss_of_run(
-            run, materials, losses, 1.0, pole_pairs, stacking_factor, coefficients, size, advance
-        )
+        loss = core_loss_of_run(run, materials, losses, 1.0, pole_pairs, coefficients, size, advance)
         parts = {
             "hysteresis": loss.hysteresis,
             "eddy": loss.eddy,
             "excess": loss.excess,
             "fitted_frequencies": loss.fitted_frequencies,
+            "fit_range": loss.fit_range(),
         }
     result = OperatingPoint(
         d_current=float(d_current),
@@ -197,6 +208,9 @@ class FluxMap:
     excess: NDArray[np.float64] | None = None
     fitted_frequencies: tuple[float, float] | None = None  # Hz, of the loss coefficients
     workers: int = 1  # processes the grid points were solved in
+    # Each grid point's steel triangles, peak flux density and loss at 1 rad/s,
+    # with grid axes first; None for a map without loss data or made by hand.
+    fit_range: FitRange | None = None
 
     @property
     def has_core_loss(self) -> bool:
@@ -261,6 +275,41 @@ class FluxMap:
             for spline in self._splines(losses=True)
         )
         return h * w, e * w**2, k * w**1.5
+
+    def share_beyond_fit(
+        self, d_current: ArrayLike, q_current: ArrayLike, speed: ArrayLike
+    ) -> NDArray[np.float64]:
+        """Part of the core loss from steel above the flux density its loss data reach.
+
+        The limit is the one at each speed's electrical frequency: measured
+        tables stop lower at higher frequency. Arguments are as for
+        ``core_loss``. The loss of that steel is found on the grid and
+        interpolated like the loss itself, so between grid points the share
+        is approximate; it is kept between 0 and 1. All zeros for a map
+        whose loss carries no fitted range. Raises ValueError for a point
+        outside the grid or a map without core loss.
+        """
+        h, e, k = self.core_loss(d_current, q_current, speed)
+        total = h + e + k
+        share = np.zeros(total.shape)
+        if self.fit_range is None:
+            return share
+        i_d, i_q, w = np.broadcast_arrays(
+            np.asarray(d_current, dtype=float),
+            np.asarray(q_current, dtype=float),
+            np.abs(np.asarray(speed, dtype=float)),
+        )
+        kx = min(3, len(self.d_currents) - 1)
+        ky = min(3, len(self.q_currents) - 1)
+        for value in np.unique(w):
+            at = w == value
+            x, y = self._inside(i_d[at], i_q[at])
+            grid = self.fit_range.loss_beyond(float(value))
+            spline = RectBivariateSpline(self.d_currents, self.q_currents, grid, kx=kx, ky=ky, s=0)
+            beyond = spline(x, y, grid=False)
+            with np.errstate(invalid="ignore", divide="ignore"):
+                share[at] = np.where(total[at] > 0.0, beyond / total[at], 0.0)
+        return np.clip(share, 0.0, 1.0)
 
     def _inside(
         self, i_d: NDArray[np.float64], i_q: NDArray[np.float64]
@@ -332,7 +381,6 @@ def flux_map(
     solver: str | None = None,
     losses: Mapping[str, CoreLossData] | None = None,
     coefficients: Mapping[str, CoreLossCoefficients] | None = None,
-    stacking_factor: float | None = None,
     workers: int | None = 1,
 ) -> FluxMap:
     """Map the flux linkages and torque of a machine over d and q current.
@@ -348,16 +396,21 @@ def flux_map(
     Grid points closer together give closer interpolation; where the steel
     saturates the values bend most.
 
-    With ``losses`` the map holds the core loss too; ``losses``,
-    ``coefficients`` and ``stacking_factor`` are as for ``core_loss``, and
+    With ``losses`` the map holds the core loss too; ``losses`` and
+    ``coefficients`` are as for ``core_loss``, and
     the coefficients are fitted once for the whole map.
 
     ``workers`` is how many grid points are solved at once, each in its own
     process; None uses every core this process may use. The points are
-    independent, so the map is the same, to the last digit, with any
-    number of workers. Starting the processes takes a moment, so it pays
-    for maps of more than a few points (see docs/benchmarks.md).
-    Raises ValueError for fewer than one worker.
+    independent, so with the default SuperLU solver the map is the same, to
+    the last digit, with any number of workers; PARDISO runs on several
+    threads and does not repeat to the last digit even from one run to the
+    next. Starting the processes takes a moment, so it pays for maps of more
+    than a few points (see docs/benchmarks.md). The processes are spawned
+    and each imports the calling script, so a script that asks for more than
+    one worker must make the map inside an ``if __name__ == "__main__":``
+    block. Raises ValueError for fewer than one worker, and RuntimeError
+    naming that cause when no worker process can start.
     """
     d_axis = _axis(d_currents, "d currents")
     q_axis = _axis(q_currents, "q currents")
@@ -376,10 +429,11 @@ def flux_map(
     shape = (d_axis.size, q_axis.size)
     grids = {name: np.empty(shape) for name in ("d", "q", "t", "h", "e", "x")}
     fitted = None
+    ranges: dict[tuple[int, int], FitRange] = {}
     grid = [(row, column) for row in range(d_axis.size) for column in range(q_axis.size)]
     settings = {
         "machine": machine, "mesh": mesh, "materials": materials, "points": points, "solver": solver,
-        "losses": losses, "coefficients": coefficients, "stacking_factor": stacking_factor,
+        "losses": losses, "coefficients": coefficients,
     }
 
     def place(row: int, column: int, point: OperatingPoint) -> None:
@@ -392,27 +446,36 @@ def flux_map(
             grids["e"][row, column] = point.eddy
             grids["x"][row, column] = point.excess
             fitted = point.fitted_frequencies
+            ranges[row, column] = point.fit_range
 
     if workers == 1:
         for row, column in grid:
             place(row, column, _solve_point(settings, d_axis[row], q_axis[column], timings))
     else:
-        pool = process_pool(workers, _start_worker, (settings,))
-        try:
-            futures = {
-                pool.submit(_point_in_worker, float(d_axis[row]), float(q_axis[column])): (row, column)
-                for row, column in grid
-            }
-            for future in concurrent.futures.as_completed(futures):
-                point, spent = future.result()
-                place(*futures[future], point)
-                for name, seconds in spent.stages:
-                    timings.add(name, seconds)
-        except BaseException:
-            # An error in one point, or an interrupt: drop the points not yet started.
-            pool.shutdown(wait=False, cancel_futures=True)
-            raise
-        pool.shutdown(wait=True)
+        with shared_file(settings) as path:
+            pool = process_pool(workers, _start_worker, (path,))
+            placed = 0
+            try:
+                futures = {
+                    pool.submit(_point_in_worker, float(d_axis[row]), float(q_axis[column])): (row, column)
+                    for row, column in grid
+                }
+                for future in concurrent.futures.as_completed(futures):
+                    point, spent = future.result()
+                    place(*futures[future], point)
+                    placed += 1
+                    for name, seconds in spent.stages:
+                        timings.add(name, seconds)
+            except BrokenProcessPool as error:
+                pool.shutdown(wait=False, cancel_futures=True)
+                if placed == 0 and not workers_start():
+                    raise RuntimeError(MAIN_GUARD_HINT.format(item="point")) from error
+                raise
+            except BaseException:
+                # An error in one point, or an interrupt: drop the points not yet started.
+                pool.shutdown(wait=False, cancel_futures=True)
+                raise
+            pool.shutdown(wait=True)
     return FluxMap(
         d_currents=d_axis,
         q_currents=q_axis,
@@ -427,23 +490,35 @@ def flux_map(
         excess=grids["x"] if losses else None,
         fitted_frequencies=fitted,
         workers=workers,
+        fit_range=_map_range(ranges, shape) if losses else None,
     )
+
+
+def _map_range(ranges: Mapping[tuple[int, int], FitRange], shape: tuple[int, int]) -> FitRange:
+    """The grid points' ranges as one, with the grid's axes first."""
+    first = ranges[0, 0]
+    peak = np.empty(shape + first.peak.shape)
+    loss = np.empty(shape + first.loss.shape)
+    for (row, column), each in ranges.items():
+        peak[row, column] = each.peak
+        loss[row, column] = each.loss
+    # The steel triangles and their loss data are the same at every point.
+    return FitRange(peak=peak, loss=loss, limits=first.limits, pole_pairs=first.pole_pairs)
 
 
 def _solve_point(settings: Mapping[str, object], i_d: float, i_q: float, timings: Timings) -> OperatingPoint:
     return operating_point(
         settings["machine"], settings["mesh"], settings["materials"], float(i_d), float(i_q),
-        settings["points"], settings["solver"], timings, settings["losses"],
-        settings["coefficients"], settings["stacking_factor"],
+        settings["points"], settings["solver"], timings, settings["losses"], settings["coefficients"],
     )
 
 
-# What every point of a map shares, sent once to each worker process.
+# What every point of a map shares, read once by each worker process.
 _WORKER_SETTINGS: dict[str, object] = {}
 
 
-def _start_worker(settings: Mapping[str, object]) -> None:
-    _WORKER_SETTINGS.update(settings)
+def _start_worker(path: str) -> None:
+    _WORKER_SETTINGS.update(read_shared(path))
 
 
 def _point_in_worker(i_d: float, i_q: float) -> tuple[OperatingPoint, Timings]:

@@ -52,7 +52,14 @@ VALID_DESIGN: dict[str, Any] = {
         "connection": "star",
         "temperature_C": 90.0,
     },
-    "steel": {"stator": "M250-35A", "rotor": "S235", "stacking_factor": 0.97},
+    "steel": {
+        "stator": "M250-35A",
+        "rotor": "S235",
+        "stacking_factor": 0.97,
+        "stator_laminated": True,
+        "rotor_laminated": False,
+        "rotor_stacking_factor": None,
+    },
 }
 
 

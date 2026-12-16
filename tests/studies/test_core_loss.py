@@ -17,7 +17,7 @@ from polecraft.core.materials import (
 from polecraft.core.motion import solve_angles
 from polecraft.core.post import core_loss_density, material_flux_density
 from polecraft.core.problem import build_problem
-from polecraft.studies.core_loss import CoreLoss, core_loss
+from polecraft.studies.core_loss import BeyondFitWarning, CoreLoss, FitLimits, core_loss
 
 STEEL = load_material("M270-35A")
 MATERIALS = {
@@ -85,13 +85,14 @@ def test_stator_field_closes_after_the_cycle(no_load: CoreLoss) -> None:
 def test_only_steel_is_counted_and_all_of_it(small: dict, no_load: CoreLoss) -> None:
     problem = no_load.run.steps[0].problem
     steel = np.flatnonzero(
-        np.array([problem.materials[n] is STEEL for n in problem.triangle_material])
+        np.array([getattr(problem.materials[n], "solid", None) is STEEL for n in problem.triangle_material])
     )
     assert np.array_equal(no_load.triangles, steel)
     design = small["machine"].design
     geometry = small["machine"].build_geometry(full=True)
     area = sum(region.area() for region in geometry.regions if region.material == "M270-35A")
-    expected = area * design.axial.stack_length_mm * 1e-3 * design.steel.stacking_factor * 7650.0
+    # Stator and rotor are both laminated at 0.95 in this design.
+    expected = area * design.axial.stack_length_mm * 1e-3 * design.steel.stator_factor * 7650.0
     # Meshed arcs are chords, so the meshed steel is a little short of the exact area.
     assert no_load.mass.sum() == pytest.approx(expected, rel=5e-3)
 
@@ -167,6 +168,7 @@ def test_rotor_loss_from_one_cycle_matches_its_whole_period(small: dict) -> None
     )
     turning = one.triangles[one.turning]
     field, _ = material_flux_density([(s.problem, s.solution) for s in long.steps], turning)
+    field = field / small["machine"].design.steel.rotor_factor  # in the rotor's sheets
     _, eddy, excess = core_loss_density(field, cycles / FREQUENCY, FIT, periodic=False)
     mass = one.mass[one.turning]
     for whole, cycle_only in ((eddy, one.eddy_density), (excess, one.excess_density)):
@@ -221,6 +223,8 @@ def test_warns_outside_the_fitted_frequencies(no_load: CoreLoss) -> None:
     assert no_load.fitted_frequencies == (50.0, 1000.0)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
+        # The flux density is beyond the 1000 Hz table, which is told apart.
+        warnings.simplefilter("ignore", BeyondFitWarning)
         no_load.at_speed(no_load.speed * 1000.0 / FREQUENCY)
     with pytest.warns(LossRangeWarning, match="1500 Hz"):
         no_load.at_speed(no_load.speed * 1500.0 / FREQUENCY)
@@ -233,9 +237,69 @@ def test_study_warns_outside_the_fitted_frequencies(small: dict) -> None:
         run(small, speed=2 * math.pi * 2000.0 / 5, points=8)
 
 
+def _share_above(result: CoreLoss, limit: float) -> float:
+    above = result.peak > limit
+    return float(result.mass[above] @ result.density[above]) / result.total
+
+
 def test_share_of_loss_beyond_the_fitted_flux_density(no_load: CoreLoss, loaded: CoreLoss) -> None:
-    assert np.array_equal(no_load.beyond_fit, no_load.peak > 1.8)
-    assert 0.0 <= no_load.share_beyond_fit < loaded.share_beyond_fit < 0.3
+    # The M270-35A tables reach 1.8 T at 50 Hz but only 1.5 T from 100 to
+    # 400 Hz: at 200 Hz the limit is 1.5 T, not the overall 1.8 T.
+    assert FIT.max_polarisation == 1.8
+    for result in (no_load, loaded):
+        assert np.all(result.fit_limit == 1.5)
+        assert np.array_equal(result.beyond_fit, result.peak > 1.5 * (1 + 1e-9))
+        assert result.share_beyond_fit == pytest.approx(_share_above(result, 1.5), rel=1e-12)
+        # Against 1.8 T little would show; against 1.5 T most of it does.
+        assert _share_above(result, 1.8) < 0.15
+        assert result.share_beyond_fit > 0.5
+    # Current drives more steel above 1.8 T; against 1.5 T it also adds loss
+    # in steel below the limit, so that share need not grow.
+    assert _share_above(loaded, 1.8) > _share_above(no_load, 1.8)
+
+
+def test_share_beyond_the_fit_follows_the_speed(no_load: CoreLoss) -> None:
+    # The limit at each frequency: 1.8 T at 50 Hz, 1.5 T from 100 to 400 Hz,
+    # 1.1 T at 1000 Hz, on a straight line between and the nearest outside.
+    for frequency, limit in ((50.0, 1.8), (75.0, 1.65), (400.0, 1.5), (700.0, 1.3), (1000.0, 1.1), (20.0, 1.8)):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", LossRangeWarning)
+            scaled = no_load.at_speed(no_load.speed * frequency / FREQUENCY)
+        assert np.allclose(scaled.fit_limit, limit, rtol=1e-12)
+        assert np.array_equal(scaled.beyond_fit, scaled.peak > limit * (1 + 1e-9))
+        assert scaled.share_beyond_fit == pytest.approx(_share_above(scaled, limit), rel=1e-12)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", LossRangeWarning)
+        low = no_load.at_speed(no_load.speed * 50.0 / FREQUENCY)
+        high = no_load.at_speed(no_load.speed * 1000.0 / FREQUENCY)
+    assert low.share_beyond_fit < no_load.share_beyond_fit < high.share_beyond_fit
+    # Only the measure changes with the limit; the losses scale as before.
+    assert high.total == pytest.approx(
+        no_load.hysteresis * 5 + no_load.eddy * 25 + no_load.excess * 5**1.5, rel=1e-12
+    )
+
+
+def test_warns_when_part_of_the_loss_is_beyond_the_fit(small: dict, no_load: CoreLoss) -> None:
+    with pytest.warns(BeyondFitWarning, match=r"of the core loss at 200 Hz .* 1\.5 T"):
+        run(small, points=8)
+    with pytest.warns(BeyondFitWarning, match=r"1000 Hz .* 1\.1 T"):
+        no_load.at_speed(no_load.speed * 1000.0 / FREQUENCY)
+    assert issubclass(BeyondFitWarning, LossRangeWarning)
+
+
+def test_fit_limits_between_and_beyond_the_fitted_frequencies() -> None:
+    limits = FitLimits(
+        frequencies=np.array([50.0, 100.0, 1000.0]),
+        limits=np.array([[1.8, 1.5, 1.1], [np.inf, np.inf, np.inf], [1.2, 1.2, 1.2]]),
+    )
+    assert limits.at(75.0) == pytest.approx([1.65, np.inf, 1.2])
+    assert limits.at(10.0) == pytest.approx([1.8, np.inf, 1.2])
+    assert limits.at(5000.0) == pytest.approx([1.1, np.inf, 1.2])
+    assert limits.at(-75.0) == pytest.approx(limits.at(75.0))
+    none = FitLimits(frequencies=np.empty(0), limits=np.empty((2, 0)))
+    assert np.all(none.at(200.0) == np.inf)
+    one = FitLimits(frequencies=np.array([50.0]), limits=np.array([[1.7]]))
+    assert one.at(400.0) == pytest.approx([1.7])
 
 
 # Options
@@ -249,10 +313,52 @@ def test_coefficients_given_by_hand_are_used(small: dict) -> None:
     assert not result.beyond_fit.any()
 
 
-def test_stacking_factor_scales_the_mass(small: dict) -> None:
-    design = run(small, points=8)
-    solid = run(small, points=8, stacking_factor=1.0)
-    assert design.total == pytest.approx(0.95 * solid.total)
+def test_coefficients_by_hand_with_a_limit_but_no_frequencies_still_warn(small: dict) -> None:
+    capped = CoreLossCoefficients(hysteresis=0.0, eddy=5e-5, excess=0.0, max_polarisation=0.1)
+    with pytest.warns(BeyondFitWarning):
+        result = run(small, points=8, coefficients={"M270-35A": capped})
+    assert result.fitted_frequencies is None
+    assert result.share_beyond_fit > 0.0
+    with pytest.warns(BeyondFitWarning):
+        result.at_speed(result.speed * 2.0)
+
+
+def test_the_loss_is_taken_at_the_flux_density_in_the_sheets(loaded: CoreLoss) -> None:
+    # The solve gives B averaged over the stack; the sheets carry B / k.
+    still = ~loaded.turning
+    steps = [(step.problem, step.solution) for step in loaded.run.steps]
+    field, _ = material_flux_density(steps, loaded.triangles[still])
+    expected = core_loss_density(field[:-1] / 0.95, 1.0 / FREQUENCY, FIT)
+    assert loaded.hysteresis_density[still] == pytest.approx(expected[0], rel=1e-12)
+    assert loaded.eddy_density[still] == pytest.approx(expected[1], rel=1e-12)
+    assert loaded.excess_density[still] == pytest.approx(expected[2], rel=1e-12)
+    assert loaded.peak[still] == pytest.approx(np.hypot(field[..., 0], field[..., 1]).max(axis=0) / 0.95)
+
+
+def _with_steel(motor: dict, **fields: object) -> dict:
+    import dataclasses
+
+    from polecraft.machines import machine_for
+
+    design = motor["machine"].design
+    design = dataclasses.replace(design, steel=dataclasses.replace(design.steel, **fields))
+    return {"machine": machine_for(design), "mesh": motor["mesh"]}
+
+
+def test_a_solid_rotor_counts_its_whole_mass(small: dict) -> None:
+    stacked = run(small, points=8)
+    solid = run(_with_steel(small, rotor_laminated=False), points=8)
+    rotor = stacked.turning
+    assert solid.mass[rotor].sum() == pytest.approx(stacked.mass[rotor].sum() / 0.95, rel=1e-12)
+    assert solid.mass[~rotor].sum() == pytest.approx(stacked.mass[~rotor].sum(), rel=1e-12)
+
+
+def test_stacked_steel_loses_more_per_kilogram_than_solid(small: dict) -> None:
+    stacked = run(small, points=8)
+    solid = run(_with_steel(small, stator_laminated=False, rotor_laminated=False), points=8)
+    assert stacked.mass.sum() == pytest.approx(0.95 * solid.mass.sum(), rel=1e-12)
+    per_kilogram = stacked.total / stacked.mass.sum(), solid.total / solid.mass.sum()
+    assert per_kilogram[0] > per_kilogram[1]
 
 
 def test_timing_report_includes_the_loss_step(no_load: CoreLoss) -> None:
@@ -266,8 +372,6 @@ def test_timing_report_includes_the_loss_step(no_load: CoreLoss) -> None:
         ({"speed": 0.0}, "speed"),
         ({"speed": math.inf}, "speed"),
         ({"points": 7}, "points"),
-        ({"stacking_factor": 0.0}, "stacking factor"),
-        ({"stacking_factor": 1.2}, "stacking factor"),
         ({"current": math.nan}, "finite"),
     ],
 )

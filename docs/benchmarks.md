@@ -1,6 +1,7 @@
 # Benchmarks: Pole-Craft against FEMM 4.2
 
-This is the baseline for the speed work of phase F: how long Pole-Craft 0.0.5
+This is the baseline for the speed work that follows (parallel sweeps, the GPU path and
+batched maps): how long Pole-Craft 0.0.5
 takes on one problem, section by section, and how that compares with FEMM 4.2
 on the same problem. The raw numbers are in
 [benchmarks/baseline.json](../benchmarks/baseline.json), made by
@@ -16,7 +17,8 @@ Times from another machine are not comparable.
 
 - Design: `designs/qdd_outer_36s42p.yaml` (36 slots, 42 poles, 90 mm outer diameter).
 - Placeholder steel (`generic_35A_placeholder`) and a magnet with remanence 1.2 T and
-  relative permeability 1.05: the ones of the FEMM checks, not real grades.
+  relative permeability 1.05: the ones of the FEMM checks, not real grades. The steel is stacked
+  at the design file's factor of 0.95 in both programs.
 - 10 A peak, phase currents following the rotor.
 - **Static:** one solve at rotor angle 0.
 - **Sweep:** 12 rotor angles evenly across one cogging period, which for this
@@ -31,7 +33,7 @@ Times from another machine are not comparable.
 | System | Windows 11 (10.0.26300) |
 | Software | Python 3.11.5, NumPy 2.4.6, SciPy 1.17.1, Gmsh 4.15.2, Pole-Craft 0.0.5 |
 | FEMM | 4.2 (executable dated 2019-04-21), run as `femm.exe -lua-script=... -windowhide` |
-| Date | 2026-11-26 |
+| Date | 2026-11-30 (run again after the steel was stacked; the first run was on 2026-11-26) |
 
 Pole-Craft used its default solver (SuperLU). How many threads FEMM's solver uses was not checked.
 
@@ -44,16 +46,16 @@ the one of the FEMM checks (`tests/data/femm/make_reference.py`).
 
 | Program and mesh | Problem | Nodes | geometry | mesh | setup | solve | post | other | total |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Pole-Craft, slice, default mesh | static | 2,480 | 0.00 | 0.16 | 0.00 | 0.08 | 0.00 | 0.00 | 0.24 |
-| Pole-Craft, slice, default mesh | sweep | 2,480 | 0.00 | 0.16 | 0.04 | 0.43 | 0.02 | 0.00 | 0.65 |
-| Pole-Craft, whole machine, default mesh | static | 14,706 | 0.01 | 0.96 | 0.03 | 0.46 | 0.01 | 0.00 | 1.47 |
-| Pole-Craft, whole machine, default mesh | sweep | 14,706 | 0.01 | 0.99 | 0.34 | 2.42 | 0.12 | 0.01 | 3.89 |
-| FEMM, coarse mesh | static | 15,031 | 3.48 | 0.16 | 0.00 | 2.16 | 0.13 | 0.18 | 6.11 |
-| FEMM, coarse mesh | sweep | 15,031 | 3.48 | 0.00 | 2.73 | 28.85 | 1.54 | 0.30 | 36.90 |
-| Pole-Craft, whole machine, fine mesh | static | 68,108 | 0.01 | 2.45 | 0.07 | 2.72 | 0.06 | 0.00 | 5.31 |
-| Pole-Craft, whole machine, fine mesh | sweep | 68,108 | 0.01 | 2.43 | 0.94 | 15.84 | 0.69 | 0.04 | 19.95 |
-| FEMM, normal mesh | static | 70,246 | 3.62 | 0.61 | 0.00 | 36.99 | 0.53 | 0.18 | 41.92 |
-| FEMM, normal mesh | sweep | 70,246 | 3.31 | 0.00 | 2.84 | 716.28 | 7.13 | 0.34 | 729.91 |
+| Pole-Craft, slice, default mesh | static | 2,480 | 0.00 | 0.15 | 0.00 | 0.07 | 0.00 | 0.00 | 0.23 |
+| Pole-Craft, slice, default mesh | sweep | 2,480 | 0.00 | 0.15 | 0.04 | 0.43 | 0.02 | 0.00 | 0.65 |
+| Pole-Craft, whole machine, default mesh | static | 14,706 | 0.02 | 0.89 | 0.02 | 0.38 | 0.01 | 0.00 | 1.32 |
+| Pole-Craft, whole machine, default mesh | sweep | 14,706 | 0.01 | 0.93 | 0.31 | 2.26 | 0.10 | 0.01 | 3.62 |
+| FEMM, coarse mesh | static | 15,031 | 3.21 | 0.16 | 0.00 | 2.13 | 0.13 | 0.18 | 5.81 |
+| FEMM, coarse mesh | sweep | 15,031 | 3.22 | 0.00 | 2.72 | 28.75 | 1.48 | 0.30 | 36.48 |
+| Pole-Craft, whole machine, fine mesh | static | 68,108 | 0.01 | 2.39 | 0.07 | 2.67 | 0.06 | 0.00 | 5.21 |
+| Pole-Craft, whole machine, fine mesh | sweep | 68,108 | 0.01 | 2.42 | 0.92 | 16.08 | 0.69 | 0.03 | 20.15 |
+| FEMM, normal mesh | static | 70,246 | 3.29 | 0.57 | 0.00 | 23.43 | 0.52 | 0.19 | 27.99 |
+| FEMM, normal mesh | sweep | 70,246 | 3.24 | 0.00 | 2.71 | 276.05 | 6.04 | 0.33 | 288.36 |
 
 The columns are the stages of both programs mapped onto the same names:
 
@@ -69,42 +71,49 @@ The columns are the stages of both programs mapped onto the same names:
 - **post**: torque and flux linkage. For FEMM this includes reading its solution file back,
   because Pole-Craft's solution is already in memory.
 - **other**: what the program's own clock does not see. For Pole-Craft it is the stepping code
-  between sections; for FEMM it is starting and quitting the program and its files. The
+  between sections, inside a Python that is already running with the package imported; for
+  FEMM it is starting and quitting the program and its files. The
   sections add up to the total by construction, so a large *other* would show an untimed part.
 
 ## How much faster
 
 | Comparison (same node count) | Static | Sweep |
 |---|---:|---:|
-| About 15,000 nodes: FEMM coarse against Pole-Craft whole machine, default mesh | 4.2 times | 9.5 times |
-| About 70,000 nodes: FEMM normal against Pole-Craft whole machine, fine mesh | 7.9 times | 36.6 times |
-| About 15,000 nodes: FEMM coarse against Pole-Craft slice (2,480 nodes) | 25 times | 56 times |
+| About 15,000 nodes: FEMM coarse against Pole-Craft whole machine, default mesh | 4.4 times | 10.1 times |
+| About 70,000 nodes: FEMM normal against Pole-Craft whole machine, fine mesh | 5.4 times | 14.3 times |
+| About 15,000 nodes: FEMM coarse against Pole-Craft slice (2,480 nodes) | 25 times | 57 times |
 
-Read these with the caveats below. The figures are ratios of total time, which for FEMM includes
-about 3.5 s of drawing and start-up that a person using FEMM's window would pay once.
+Read these with the caveats below. The figures are ratios of total time. For FEMM that includes
+about 3.4 s of drawing and start-up that a person using FEMM's window would pay once; without it,
+one static mesh, solve and post is 1.8 times faster at about 15,000 nodes and 4.7 times at about
+70,000, and the sweeps 9.1 and 14.1 times. Pole-Craft's totals, on the other hand, leave out
+starting Python and importing the package, 1.0 s on this machine; counted as whole processes like
+FEMM's, the static ratios are 2.5, 4.5 and 4.7 and the sweep ratios 7.9, 13.6 and 22.
 
 ## How steady the times are
 
-Pole-Craft's repeats agree to within about 3 %. FEMM's do not. Three repeats of its normal-mesh
-static solve took 70, 74 and 42 s, and two repeats of its normal-mesh sweep 730 and 732 s. An earlier
-run of the same script on the same machine, which was discarded because its node counts were not
-matched, gave 322 s for that sweep, 2.3 times less. The cause was not found (a power setting, background
-load or file scanning are possible). So the FEMM times, and the ratios made from them, are good
-to a factor of about two at the largest mesh, and the best of the repeats favours FEMM. At the coarse mesh the repeats
-agreed to 2 %.
+Pole-Craft's repeats agree to within 3.4 %, most within 2 %. FEMM's repeats in this run agreed
+too: within 3.1 % for the normal-mesh static solve (28.0 to 28.9 s), 4.8 % for the normal-mesh
+sweep (288 and 302 s) and under 2 % at the coarse mesh. Between runs on different days they did
+not. The first run of this comparison, on 2026-11-26, gave 42 to 74 s for the normal-mesh static
+solve and 730 s for the normal-mesh sweep, against 28 s and 288 s now; an earlier discarded run had
+given 322 s for that sweep. The cause was not found (a power setting, background load or file
+scanning are possible). So the FEMM times at the largest mesh, and the ratios made from them, are
+good to a factor of about two to three, and the best of the repeats favours FEMM. At the coarse
+mesh the two runs agreed within 6 %.
 
 ## Same answer, or not
 
 Both programs solve the same machine, but a faster answer only counts if it is as good. The
 largest difference in torque, over the angles solved and in percent of the mean torque (about
-3.19 N m), against FEMM's normal mesh:
+3.17 N m), against FEMM's normal mesh:
 
 | | Static | Sweep |
 |---|---:|---:|
-| Pole-Craft, slice, default mesh | 0.04 % | 0.17 % |
-| Pole-Craft, whole machine, default mesh | 0.04 % | 0.17 % |
-| Pole-Craft, whole machine, fine mesh | 0.05 % | 0.12 % |
-| FEMM, coarse mesh | 0.37 % | 0.46 % |
+| Pole-Craft, slice, default mesh | 0.08 % | 0.17 % |
+| Pole-Craft, whole machine, default mesh | 0.07 % | 0.17 % |
+| Pole-Craft, whole machine, fine mesh | 0.04 % | 0.12 % |
+| FEMM, coarse mesh | 0.33 % | 0.46 % |
 
 This is the difference from FEMM's normal mesh, not the error against the true answer, which
 neither program knows. It shows that at about 15,000 nodes Pole-Craft is not faster by being less
@@ -122,16 +131,18 @@ Favours Pole-Craft:
 - **Warm start.** Each angle starts from the field at the one before.
 - **In-memory results.** FEMM writes a solution file and reads it back.
 - **Scripting overhead.** FEMM is driven through Lua here, and drawing the model through script
-  commands costs about 3.5 s. Its mesh and solve times are not affected by this.
+  commands costs about 3.3 s. Its mesh and solve times are not affected by this.
 
 Favours FEMM:
 
-- **Mesh time.** Gmsh takes 0.96 s of Pole-Craft's 1.47 s for one static solve on the whole
+- **Process start.** FEMM's totals are whole processes; Pole-Craft's start inside a running
+  Python with the package imported, which leaves out 1.0 s (see "How much faster").
+- **Mesh time.** Gmsh takes 0.89 s of Pole-Craft's 1.32 s for one static solve on the whole
   machine. FEMM's mesher takes 0.16 s at the same node count. With one solve, meshing is
   Pole-Craft's largest cost; the speed comes from solving many angles on one mesh.
 - **One job at a time.** Both programs ran one job at a time. FEMM can be run in parallel as separate processes, as the waveform
   reference does with 12; Pole-Craft's parallel sweeps (below) came after this comparison.
-- **Node count is not accuracy.** Equal node counts were used because the plan asks for them, but
+- **Node count is not accuracy.** Equal node counts were used as the simplest like-for-like setting, but
   the two meshes place their nodes differently. The torque table above is the check.
 
 Neither side was tuned for the comparison. FEMM's mesh sizes are those of the FEMM checks
@@ -229,21 +240,24 @@ One run of each.
 
 | Workers | Flux map (s) | Speed-up | Efficiency map (s) | Same as looped |
 |---:|---:|---:|---:|---|
-| 1 | 63.2 | 1.00 | 0.2 | yes |
-| 2 | 35.1 | 1.80 | 0.2 | yes |
-| 4 | 22.4 | 2.82 | 0.2 | yes |
-| 8 | 20.1 | 3.15 | 0.2 | yes |
+| 1 | 69.8 | 1.00 | 0.2 | yes |
+| 2 | 40.6 | 1.72 | 0.2 | yes |
+| 4 | 23.3 | 3.00 | 0.3 | yes |
+| 8 | 15.4 | 4.54 | 0.2 | yes |
 
 "Same as looped" means every value of the flux map (linkages, torque, the three parts of the core loss)
-and of the efficiency map from it equal to the last digit. The gain is less than the sweep's 4.6 at 8
-workers. Part of the reason is arithmetic: 49 points on 8 workers take 7 rounds, the last with one point,
-where an even share would be 6.1. The rest was not measured; the slowing of each solve when every core is
-busy, seen in the sweep above, is the likely cause.
+and of the efficiency map from it equal to the last digit, with the default SuperLU solver. The map's
+settings (machine, mesh, materials) reach the workers through a temporary file. An earlier version passed
+them as each process's start-up arguments; on Windows each start then waited about 1.2 s for the one
+before it, and 8 workers gave 3.15 times (20.1 s, with the same model before the steel was stacked). Now
+the gain at 8 workers, 4.5, is about the sweep's 4.6. What is left is arithmetic (49 points on 8 workers
+take 7 rounds, the last with one point, where an even share would be 6.1) and the slowing of each solve
+when every core is busy, seen in the sweep above.
 
 Why processes and not the GPU: in the looped map, 58 % of the time is in the sparse linear solves, and the
 rest is assembly, the materials, building the problems and the results, which stay on the processor. The
 GPU measured at most 2.5 times one core on the linear solves of slice-sized batches, so on this machine it
-could make a map at most about 1.5 times faster (1 / (0.42 + 0.58 / 2.5)), against 3.15 from 8 processes.
+could make a map at most about 1.5 times faster (1 / (0.42 + 0.58 / 2.5)), against 4.5 from 8 processes.
 That figure is worked out from the measurements, not measured, and on the whole machine the GPU was slower
 than one core.
 
@@ -257,12 +271,12 @@ python benchmarks/gpu_batch.py
 python benchmarks/flux_map_workers.py
 ```
 
+The FEMM comparison took 15 and 40 minutes on two runs, nearly all of it FEMM. Do not use the
+computer for anything else meanwhile. It overwrites `benchmarks/baseline.json`.
+
 The parallel sweep timing takes about 3 minutes and overwrites `benchmarks/parallel_sweep.json`. The GPU
 timing needs `pip install -e ".[gpu]"` as well, takes a few minutes and overwrites `benchmarks/gpu_batch.json`. The map timing takes about 3 minutes
-and overwrites `benchmarks/flux_map_workers.json`.
-
-It takes about 40 minutes, nearly all of it FEMM. Do not use the computer for anything else
-meanwhile. It overwrites `benchmarks/baseline.json`. To time Pole-Craft alone, from Python:
+and overwrites `benchmarks/flux_map_workers.json`. To time Pole-Craft alone, from Python:
 
 ```python
 from polecraft.benchmark import time_machine

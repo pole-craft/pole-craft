@@ -51,4 +51,7 @@ winding:
 steel:
   stator: M270-35A
   rotor: M270-35A
-  stacking_factor: 0.95
+  stator_laminated: true
+  stacking_factor: 0.95          # fraction of the stator stack that is steel
+  rotor_laminated: true
+  rotor_stacking_factor: 0.95

@@ -161,14 +161,15 @@ def demagnetisation(
         temperature = machine.design.magnet.temperature_C
     knee = magnet.knee_field(temperature, knee_ratio)
     hot = magnet if temperature == REFERENCE_TEMPERATURE else magnet.at_temperature(temperature)
-    warm = {**materials, grade: hot}
     layout = machine.symmetry()
     pole_pairs = layout.poles * layout.periods // 2
     angles = mesh.rotor_angle + 2.0 * math.pi / pole_pairs * np.arange(points) / points
     run = solve_angles(
         mesh,
         angles,
-        lambda turned: build_problem(machine, turned, warm, current=current, advance=advance),
+        lambda turned: build_problem(
+            machine, turned, materials, current=current, advance=advance, magnet_temperature=temperature
+        ),
         solver=solver,
     )
     found = [magnet_field(step.problem, step.solution) for step in run.steps]

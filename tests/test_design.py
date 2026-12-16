@@ -690,3 +690,80 @@ def test_winding_problem_comes_with_the_warnings(changed) -> None:
         design_from_dict(changed("steel.stacking_factor", 0.85, "winding.turns_per_coil", 70))
     assert [p.path for p in caught.value.problems] == ["winding.turns_per_coil"]
     assert [w.path for w in caught.value.warnings] == ["steel.stacking_factor"]
+
+
+# Lamination of the stator and the rotor
+
+
+def test_the_lamination_of_each_part_is_read(changed) -> None:
+    data = changed(
+        "steel.stator_laminated", True, "steel.stacking_factor", 0.96,
+        "steel.rotor_laminated", True, "steel.rotor_stacking_factor", 0.93,
+    )
+    steel = design_from_dict(data).steel
+    assert (steel.stator_factor, steel.rotor_factor) == (0.96, 0.93)
+
+
+@pytest.mark.parametrize(
+    ("stator", "rotor", "factors"),
+    [(True, False, (0.97, 1.0)), (False, True, (1.0, 0.93)), (False, False, (1.0, 1.0))],
+)
+def test_a_part_that_is_not_laminated_has_factor_one(changed, stator, rotor, factors) -> None:
+    data = changed(
+        "steel.stator_laminated", stator, "steel.rotor_laminated", rotor,
+        "steel.rotor_stacking_factor", 0.93,
+    )
+    design = design_from_dict(data)
+    assert (design.steel.stator_factor, design.steel.rotor_factor) == factors
+    assert design.steel.stacking_factor == 0.97  # kept in the file for switching back
+    assert design_from_dict(design_to_dict(design)) == design
+
+
+def test_a_rotor_whose_lamination_is_not_stated_is_solid_with_a_warning(without) -> None:
+    data = without("steel.rotor_laminated")
+    del data["steel"]["rotor_stacking_factor"]
+    design = design_from_dict(data)
+    assert design.steel.rotor_factor == 1.0 and not design.steel.rotor_laminated
+    assert [w.path for w in design.warnings] == ["steel.rotor_laminated"]
+    assert "taken as solid" in design.warnings[0].message
+
+
+def test_a_rotor_factor_alone_says_the_rotor_is_laminated(without, changed) -> None:
+    without("steel.rotor_laminated")
+    design = design_from_dict(changed("steel.rotor_stacking_factor", 0.94))
+    assert design.steel.rotor_laminated and design.steel.rotor_factor == 0.94
+    assert not design.warnings
+
+
+def test_a_laminated_rotor_needs_its_factor(changed, problems_of) -> None:
+    problems = problems_of(changed("steel.rotor_laminated", True))
+    assert list(problems) == ["steel.rotor_stacking_factor"]
+    assert "required when rotor_laminated is true" in problems["steel.rotor_stacking_factor"]
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        ("steel.stator_laminated", "yes"),
+        ("steel.rotor_laminated", 1),
+        ("steel.rotor_stacking_factor", 1.2),
+        ("steel.rotor_stacking_factor", 0.0),
+    ],
+)
+def test_bad_lamination_values_are_refused(changed, problems_of, path, value) -> None:
+    data = changed("steel.rotor_laminated", True, "steel.rotor_stacking_factor", 0.95, path, value)
+    assert list(problems_of(data)) == [path]
+
+
+def test_a_low_rotor_factor_loads_with_a_warning(changed) -> None:
+    design = design_from_dict(
+        changed("steel.rotor_laminated", True, "steel.rotor_stacking_factor", 0.85)
+    )
+    assert [w.path for w in design.warnings] == ["steel.rotor_stacking_factor"]
+
+
+def test_the_lamination_fields_are_read_from_a_design_file() -> None:
+    root = Path(__file__).resolve().parents[1]
+    steel = load_design(root / "designs" / "qdd_outer_12s10p.yaml").steel
+    assert (steel.stator_laminated, steel.rotor_laminated) == (True, True)
+    assert (steel.stator_factor, steel.rotor_factor) == (0.95, 0.95)

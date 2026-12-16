@@ -317,6 +317,16 @@ class Section:
             return None
         return text
 
+    def flag(self, key: str, *, default: bool | None = REQUIRED) -> bool | None:
+        """Read true or false."""
+        found, value = self._raw(key, default)
+        if not found:
+            return value
+        if not isinstance(value, bool):
+            self._report(key, f"must be true or false, got {describe(value)}")
+            return None
+        return value
+
     def section(self, key: str) -> Section:
         """Open a nested block. A missing or malformed block is reported once."""
         self._asked.append(key)

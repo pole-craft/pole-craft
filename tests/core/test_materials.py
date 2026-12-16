@@ -376,6 +376,51 @@ def test_impossible_stacking_factor_is_rejected(steel: BHCurve, factor: float) -
         steel.stacked(factor)
 
 
+def test_a_stack_records_its_factor_and_the_solid_curve(steel: BHCurve) -> None:
+    assert steel.stacking == 1.0 and steel.solid is None
+    stack = steel.stacked(0.95)
+    assert stack.stacking == 0.95 and stack.solid is steel
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        pytest.param("table", id="BH table"),
+        pytest.param(FrohlichSteel(saturation=2.0, half_field=300.0), id="formula"),
+        pytest.param(LinearMaterial(1000.0), id="linear"),
+    ],
+)
+def test_a_stack_cannot_be_stacked_again(steel: BHCurve, model) -> None:
+    model = steel if model == "table" else model
+    with pytest.raises(ValueError, match="already"):
+        model.stacked(0.95).stacked(0.95)
+
+
+@pytest.mark.parametrize("factor", [0.9, 0.95, 1.0])
+def test_a_stacked_formula_steel_follows_the_stack_law(factor: float) -> None:
+    solid = FrohlichSteel(saturation=2.0, half_field=300.0)
+    stack = solid.stacked(factor)
+    h = np.array([1.0, 100.0, 1000.0, 1e4, 1e5])
+    expected = factor * solid.flux_density(h) + (1.0 - factor) * MU0 * h
+    assert stack.flux_density(h) == pytest.approx(expected, rel=1e-12)
+    assert stack.field_strength(expected) == pytest.approx(h, rel=1e-9)
+    assert stack.stacking == factor and stack.solid is solid
+
+
+def test_a_stacked_linear_steel_follows_the_stack_law() -> None:
+    solid = LinearMaterial(1000.0)
+    stack = solid.stacked(0.95)
+    assert stack.relative_permeability == pytest.approx(0.95 * 1000.0 + 0.05)
+    assert stack.stacking == 0.95 and stack.solid is solid
+
+
+@pytest.mark.parametrize("factor", [0.0, 1.5, float("nan")])
+def test_impossible_stacking_factor_is_rejected_by_every_steel(factor: float) -> None:
+    for model in (FrohlichSteel(saturation=2.0, half_field=300.0), LinearMaterial(1000.0)):
+        with pytest.raises(ValueError, match="stacking factor"):
+            model.stacked(factor)
+
+
 def test_two_point_table() -> None:
     curve = BHCurve([0.0, 1.0], [0.0, 200.0])
     b = np.array([0.0, 0.3, 0.7, 1.0])

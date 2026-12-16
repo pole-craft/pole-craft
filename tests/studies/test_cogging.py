@@ -148,7 +148,7 @@ def test_a_mesh_too_coarse_for_the_period_is_warned_about(reference: dict) -> No
 def test_a_fine_enough_mesh_is_not_warned_about(reference: dict, small: dict) -> None:
     for motor, spacings in ((reference, 10.0), (small, 12.0)):
         with warnings.catch_warnings():
-            warnings.simplefilter("error")
+            warnings.simplefilter("error", CoarseMeshWarning)
             cogging = run(motor, points=4)
         assert cogging.spacings_per_period == pytest.approx(spacings)
 

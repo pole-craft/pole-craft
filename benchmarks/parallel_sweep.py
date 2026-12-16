@@ -64,6 +64,7 @@ def main() -> None:
     rows = []
     for workers in counts:
         walls = []
+        same = True
         for _ in range(arguments.repeats):
             sweep = run_sweep(base, lists, evaluate, workers=workers)
             walls.append(sweep.wall)
@@ -72,7 +73,7 @@ def main() -> None:
             results = [case.results for case in sweep.cases]
             if serial is None:
                 serial = results
-            same = results == serial
+            same = same and results == serial
         rows.append({
             "workers": workers,
             "wall": min(walls),

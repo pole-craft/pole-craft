@@ -9,7 +9,12 @@ import pytest
 
 from polecraft.core.materials import Magnet, load_material
 from polecraft.studies.flux_map import FluxMap, flux_map, operating_point
-from polecraft.studies.torque_speed import TorqueSpeed, phase_limits, torque_speed
+from polecraft.studies.torque_speed import (
+    CurrentLimitWarning,
+    TorqueSpeed,
+    phase_limits,
+    torque_speed,
+)
 from polecraft.timing import Timings
 
 POLE_PAIRS = 5
@@ -181,7 +186,6 @@ def test_phase_limits_of_star_and_delta() -> None:
         ({"speeds": [-1.0]}, "speeds"),
         ({"speeds": []}, "at least one"),
         ({"current": 25.0}, "must cover"),
-        ({"resistance": 0.5}, "cannot drive 20 A"),
     ],
 )
 def test_bad_input_is_refused(options: dict, message: str) -> None:
@@ -194,6 +198,96 @@ def test_bad_input_is_refused(options: dict, message: str) -> None:
     }
     with pytest.raises(ValueError, match=message):
         torque_speed(linear_map(MAGNET, INDUCTANCE), **arguments)
+
+
+# A voltage too low to drive the current limit through the resistance
+
+
+def salient_map(magnet: float, d_inductance: float, q_inductance: float) -> FluxMap:
+    """A map made by hand with Lq > Ld, as of a rotor with saliency."""
+    d_axis, q_axis = np.linspace(-CURRENT, 0.0, 5), np.linspace(0.0, CURRENT, 5)
+    i_d, i_q = np.meshgrid(d_axis, q_axis, indexing="ij")
+    psi_d, psi_q = magnet + d_inductance * i_d, q_inductance * i_q
+    return FluxMap(
+        d_currents=d_axis,
+        q_currents=q_axis,
+        pole_pairs=POLE_PAIRS,
+        points=1,
+        d_linkage=psi_d,
+        q_linkage=psi_q,
+        torque=1.5 * POLE_PAIRS * (psi_d * i_q - psi_q * i_d),
+        timings=Timings(),
+    )
+
+
+def test_a_current_limit_the_voltage_cannot_drive_is_lowered_with_a_warning() -> None:
+    # R I = 10 V against a 6 V limit: at standstill |v| = R |i|, so the most
+    # current is V / R = 12 A, all along q for this rotor.
+    resistance = 0.5
+    with pytest.warns(CurrentLimitWarning, match="cannot drive 20 A"):
+        curve = torque_speed(
+            linear_map(MAGNET, INDUCTANCE), [0.0, 50.0, 200.0], VOLTAGE, CURRENT, resistance
+        )
+    assert curve.current[0] == pytest.approx(VOLTAGE / resistance, rel=1e-7)
+    assert curve.torque[0] == pytest.approx(
+        1.5 * POLE_PAIRS * MAGNET * VOLTAGE / resistance, rel=1e-7
+    )
+    assert curve.base_speed == 0.0
+    assert curve.base_torque == pytest.approx(curve.torque[0], rel=1e-12)
+    reached = np.isfinite(curve.torque)
+    assert reached.all()
+    assert np.all(curve.voltage <= VOLTAGE * (1 + 1e-9))
+    assert curve.voltage == pytest.approx(np.full(3, VOLTAGE), rel=1e-7)
+    assert np.all(np.diff(curve.torque) < 0.0)
+
+
+def test_a_current_limit_the_voltage_can_drive_gives_no_warning() -> None:
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", CurrentLimitWarning)
+        torque_speed(linear_map(MAGNET, INDUCTANCE), [0.0, 100.0], VOLTAGE, CURRENT, 0.1)
+
+
+# Both studies search the same limits: at each speed the efficiency map
+# reaches the torque of the curve and not more. The map is found on a grid
+# and then refined; 1e-4 of the base torque covers what is left of its grid,
+# which is most near the top speed, where the window of angles is narrow.
+AGREEMENT = 1e-4
+
+
+@pytest.mark.parametrize(
+    "fmap, resistance, end_inductance",
+    [
+        (linear_map(MAGNET, INDUCTANCE), 0.05, 0.0),
+        (salient_map(MAGNET, 1.5e-4, 3e-4), 0.05, 0.3e-4),
+        (linear_map(MAGNET, INDUCTANCE), 0.5, 0.0),
+        (salient_map(MAGNET, 1.5e-4, 3e-4), 0.4, 0.3e-4),
+    ],
+    ids=["ordinary", "ordinary-salient", "voltage-limited", "voltage-limited-salient"],
+)
+def test_efficiency_map_reaches_the_torque_of_the_curve(
+    fmap: FluxMap, resistance: float, end_inductance: float
+) -> None:
+    import warnings
+
+    from polecraft.studies.efficiency import efficiency_map
+
+    speeds = np.linspace(0.0, 700.0, 15)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", CurrentLimitWarning)
+        curve = torque_speed(fmap, speeds, VOLTAGE, CURRENT, resistance, end_inductance)
+    assert np.isfinite(curve.torque[:3]).all()
+    for speed, torque in zip(speeds, curve.torque):
+        if np.isfinite(torque):
+            margin = AGREEMENT * curve.base_torque
+            asked = [torque - margin, torque + margin]
+        else:
+            asked = [1e-3 * curve.base_torque, 1e-3 * curve.base_torque]
+        found = efficiency_map(
+            fmap, [speed], asked, VOLTAGE, CURRENT, resistance, end_inductance
+        )
+        assert found.reached[0].tolist() == [bool(np.isfinite(torque)), False], speed
 
 
 # The 12-slot, 10-pole example motor

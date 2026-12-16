@@ -72,7 +72,22 @@ class Winding:
 class Steel:
     stator: str  # grade name, e.g. "M270-35A"
     rotor: str
-    stacking_factor: float  # fraction of the stack length that is steel
+    stacking_factor: float  # fraction of the stator stack that is steel
+    stator_laminated: bool = True
+    rotor_laminated: bool = False  # a design file that does not say gets a warning
+    rotor_stacking_factor: float | None = None  # needed when the rotor is laminated
+
+    @property
+    def stator_factor(self) -> float:
+        """Fraction of the stator stack that is steel: 1 for solid steel."""
+        return self.stacking_factor if self.stator_laminated else 1.0
+
+    @property
+    def rotor_factor(self) -> float:
+        """Fraction of the rotor stack that is steel: 1 for solid steel."""
+        if self.rotor_laminated and self.rotor_stacking_factor is not None:
+            return self.rotor_stacking_factor
+        return 1.0
 
 
 @dataclass(frozen=True)
@@ -245,14 +260,39 @@ def design_from_dict(data: Any, source: str | None = None) -> Design:
         stator=block.text("stator"),
         rotor=block.text("rotor"),
         stacking_factor=block.number("stacking_factor", default=0.95, gt=0, le=1),
+        stator_laminated=block.flag("stator_laminated", default=True),
+        rotor_laminated=block.flag("rotor_laminated", default=None),
+        rotor_stacking_factor=block.number("rotor_stacking_factor", default=None, gt=0, le=1),
     )
-    factor = steel["stacking_factor"]
-    if factor is not None and factor < STACKING_FACTOR_ADVICE:
-        block.warn(
-            "stacking_factor",
-            f"{factor:g} is low: laminated stacks are usually 0.92 to 0.98 steel; "
-            "check the value",
+    rotor_factor = steel["rotor_stacking_factor"]
+    def reported(key: str) -> bool:
+        return any(problem.path == f"steel.{key}" for problem in problems)
+
+    if steel["rotor_laminated"] is None and not reported("rotor_laminated"):
+        if rotor_factor is None:
+            block.warn(
+                "rotor_laminated",
+                "not given, so the rotor steel is taken as solid; write rotor_laminated: true "
+                "and rotor_stacking_factor, or rotor_laminated: false",
+            )
+            steel["rotor_laminated"] = False
+        else:
+            steel["rotor_laminated"] = True  # a rotor factor says the rotor is laminated
+    if steel["rotor_laminated"] and rotor_factor is None and not reported("rotor_stacking_factor"):
+        problems.append(
+            Problem(
+                "steel.rotor_stacking_factor",
+                "required when rotor_laminated is true (the fraction of the rotor stack that is steel)",
+            )
         )
+    for key in ("stacking_factor", "rotor_stacking_factor"):
+        factor = steel[key]
+        if factor is not None and factor < STACKING_FACTOR_ADVICE:
+            block.warn(
+                key,
+                f"{factor:g} is low: laminated stacks are usually 0.92 to 0.98 steel; "
+                "check the value",
+            )
 
     root.finish()
     if problems:

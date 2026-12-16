@@ -126,6 +126,10 @@ def _mesh(arguments: argparse.Namespace) -> int:
     return 0
 
 
+def _lamination(factor: float) -> str:
+    return "solid" if factor == 1.0 else f"stacking factor {factor:g}"
+
+
 def _print_warnings(design: Design, path: Path) -> None:
     """Advice found in the design file; the command carries on."""
     for warning in design.warnings:
@@ -152,7 +156,7 @@ def _solve(arguments: argparse.Namespace) -> int:
     for name in ("current", "advance"):
         if not math.isfinite(getattr(arguments, name)):
             raise ValueError(f"{name} must be a finite number, not {getattr(arguments, name)}")
-    magnet = Magnet(remanence=arguments.remanence, relative_permeability=STAND_IN_PERMEABILITY)
+    Magnet(remanence=arguments.remanence, relative_permeability=STAND_IN_PERMEABILITY)  # checks it
     # A solver that is not installed is replaced, and that is said in one line.
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -174,6 +178,12 @@ def _solve(arguments: argparse.Namespace) -> int:
         geometry = machine.build_geometry(full=arguments.full)
     with timings.stage("mesh"):
         mesh = build_mesh(geometry, size=arguments.size)
+    # The remanence given is the one the solve uses: the stand-in is at the design's temperature.
+    magnet = Magnet(
+        remanence=arguments.remanence,
+        relative_permeability=STAND_IN_PERMEABILITY,
+        temperature=design.magnet.temperature_C,
+    )
     steel = load_material(STAND_IN_STEEL)
     materials = {**{grade: steel for grade in steels}, design.magnet.material: magnet}
     with timings.stage("solve"):
@@ -214,7 +224,12 @@ def _solve(arguments: argparse.Namespace) -> int:
         print(f"    steel {grade}: {STAND_IN_STEEL}, a curve from a formula")
     print(
         f"    magnet {design.magnet.material}: remanence {magnet.remanence:g} T, "
-        f"relative permeability {magnet.relative_permeability:g}"
+        f"relative permeability {magnet.relative_permeability:g}, "
+        f"taken as at the design's {magnet.temperature:g} C"
+    )
+    print(
+        f"    lamination: stator {_lamination(design.steel.stator_factor)}, "
+        f"rotor {_lamination(design.steel.rotor_factor)}, as the design file says"
     )
     print(f"  {shown}: {len(geometry.regions)} regions")
     print(f"  mesh: {len(mesh.nodes)} nodes, {len(mesh.triangles)} triangles")

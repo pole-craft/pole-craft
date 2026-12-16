@@ -292,3 +292,50 @@ def test_a_sweep_case_can_be_reported(design):
     assert "| torque | 2.5 |  |" in text
     assert "| loss | 1 |  |" in text
 
+
+
+def test_an_objective_that_is_not_a_result_is_refused():
+    # A swept value or a column of the table is in the sweep's columns but is
+    # not a result, so it cannot rank the cases.
+    sweep = sweep_of(case(1, 1.0, 1.0), case(2, 2.0, 2.0))
+    for name in ("winding.turns_per_coil", "seconds", "status"):
+        with pytest.raises(ValueError, match=f"'{name}' is not a result.*torque, loss"):
+            trade_off(sweep, {name: "min"})
+        with pytest.raises(ValueError, match="is not a result"):
+            comparison_table(sweep, objectives={"torque": "max", name: "min"})
+
+
+def test_the_materials_used_are_listed(design):
+    used = {"steel": "M270-35A, library curve", "magnet": "N42 at 80 C"}
+    text = design_report(design, {"torque_Nm": 1.0}, materials=used)
+    assert "## Materials used" in text
+    assert "| steel | M270-35A, library curve |" in text
+    assert "| magnet | N42 at 80 C |" in text
+    assert "not given" not in text
+    # The section comes before the results it describes.
+    assert text.index("## Materials used") < text.index("## Results")
+
+
+def test_a_report_without_materials_says_so(design):
+    text = design_report(design, {"torque_Nm": 1.0})
+    assert "## Materials used" in text
+    assert (
+        "The materials the results were computed with were not given; the grade names in the "
+        "design above may not be the ones that were solved." in text
+    )
+
+
+def test_materials_must_be_named_with_text(design):
+    with pytest.raises(ValueError, match="material 'magnet'.*text"):
+        design_report(design, {}, materials={"magnet": 1.2})
+
+
+def test_a_bar_in_a_report_cell_is_escaped(design):
+    text = design_report(
+        design,
+        {"ratio|x": "a|b"},
+        units={"ratio|x": "N m|A"},
+        materials={"magnet": "N42 | 80 C"},
+    )
+    assert "| ratio\\|x | a\\|b | N m\\|A |" in text
+    assert "| magnet | N42 \\| 80 C |" in text

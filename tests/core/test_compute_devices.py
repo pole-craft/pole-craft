@@ -224,6 +224,45 @@ def test_a_field_solve_falls_back_too_and_records_the_device(no_gpu: None) -> No
     assert solution.timing_report().startswith("Timing (solver: superlu)")
 
 
+def test_a_device_named_in_the_call_wins_over_the_environment_variable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    problem = small_problem()
+    reference = solve(problem, device="cpu")
+    gpu = StandIn(monkeypatch, cpu=0.0, gpu=0.0)
+    monkeypatch.setenv(compute.DEVICE_VARIABLE, "gpu")
+    solution = solve(problem, device="cpu")
+    assert gpu.gpu_batches == 0  # solved where the solution says it was
+    assert solution.device == "cpu" and np.array_equal(solution.potential, reference.potential)
+    assert solution.timing_report().startswith("Timing (solver: superlu)")
+    assert solve(problem).device == "gpu" and gpu.gpu_batches > 0  # the variable still names it
+
+
+def test_an_unknown_device_in_the_variable_does_not_stop_a_call_that_names_one(
+    monkeypatch: pytest.MonkeyPatch, no_gpu: None
+) -> None:
+    problem = small_problem()
+    reference = solve(problem, device="cpu")
+    (matrix,), (right,) = stiff_batch(1)
+    monkeypatch.setenv(compute.DEVICE_VARIABLE, "graphics")
+    assert np.array_equal(solve(problem, device="cpu").potential, reference.potential)
+    assert np.array_equal(solve(problem, device="auto").potential, reference.potential)
+    solve_sparse(matrix, right, device="cpu")
+    solve_batch([matrix], [right], device="auto")
+    with pytest.raises(ValueError, match="unknown device 'graphics'"):
+        solve(problem)
+
+
+@needs_gpu
+def test_a_field_solve_named_cpu_stays_off_the_real_gpu(monkeypatch: pytest.MonkeyPatch) -> None:
+    problem = small_problem()
+    reference = solve(problem, device="cpu")
+    monkeypatch.setenv(compute.DEVICE_VARIABLE, "gpu")
+    solution = solve(problem, device="cpu")
+    # Conjugate gradients would differ in the last digits.
+    assert solution.device == "cpu" and np.array_equal(solution.potential, reference.potential)
+
+
 def small_problem() -> Problem:
     """A square of saturating steel around a current, fixed at its edge."""
     n = 12
@@ -327,6 +366,32 @@ def test_each_size_of_batch_has_its_own_timing_test(monkeypatch: pytest.MonkeyPa
     assert len(device_choices()) == 2
 
 
+def test_batches_with_and_without_a_start_or_with_another_solver_are_timed_apart(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    matrices, rights = stiff_batch(8)
+    size = rights.shape[1]
+    StandIn(monkeypatch, cpu=0.010, gpu=0.030)
+    solve_batch(matrices, rights, start=np.zeros_like(rights))
+    assert len(device_choices()) == 1
+    solve_batch(matrices, rights)
+    assert len(device_choices()) == 2
+    solve_batch(matrices, rights, solver="banded")
+    solve_batch(matrices, rights, solver="banded", start=np.zeros_like(rights))
+    choices = device_choices()
+    assert len(choices) == 4
+    assert {(c.started, c.solver) for c in choices} == {
+        (True, "superlu"), (False, "superlu"), (False, "banded"), (True, "banded")
+    }
+    solve_batch(matrices, rights, start=rights)  # same key as the first: no new test
+    assert len(device_choices()) == 4
+    assert chosen_device(size, 8) == "gpu"
+    assert chosen_device(size, 8, started=True, solver="banded") == "gpu"
+    compute.forget_device_choices()
+    solve_batch(matrices, rights, start=np.zeros_like(rights))
+    assert chosen_device(size, 8, started=True) == "gpu" and chosen_device(size, 8) is None
+
+
 def test_a_named_device_overrides_the_timing_test(monkeypatch: pytest.MonkeyPatch) -> None:
     matrices, rights = stiff_batch(8)
     gpu = StandIn(monkeypatch, cpu=0.010, gpu=0.030)
@@ -409,6 +474,16 @@ def test_the_gpu_does_not_change_its_inputs_and_takes_any_sparse_form() -> None:
     assert all((a != b).nnz == 0 for a, b in zip(matrices, kept[0])) and np.array_equal(rights, kept[1])
     mixed = [matrices[0].tocsc(), matrices[1].tocoo(), matrices[2].toarray()]
     assert np.allclose(solve_batch(mixed, rights, device="gpu"), expected, rtol=1e-9, atol=0.0)
+
+
+@needs_gpu
+@pytest.mark.parametrize("kind", [int, bool])
+def test_the_gpu_takes_whole_number_and_true_or_false_right_hand_sides(kind: type) -> None:
+    matrices, rights = stiff_batch(3)
+    whole = (np.round(rights * 3) if kind is int else rights > 0).astype(kind)
+    expected = solve_batch(matrices, whole.astype(float), device="cpu")
+    found = solve_batch(matrices, whole, device="gpu")
+    assert np.all(np.abs(found - expected) <= 1e-9 * np.abs(expected).max(axis=1, keepdims=True))
 
 
 @needs_gpu

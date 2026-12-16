@@ -103,6 +103,7 @@ def main() -> None:
                     fineness=fineness,
                     gap_points=GAP_POINTS,
                     surround=surround,
+                    design=design,
                 ),
                 encoding="utf-8",
             )

@@ -4,13 +4,16 @@ Run from any folder: python examples/magnet_temperature.py
 Needs the optional Gmsh package (pip install "polecraft[mesh]").
 
 The 12-slot, 10-pole example motor is solved with the library's M270-35A
-steel and its placeholder NdFeB magnet at three magnet temperatures. The
+steel and its placeholder NdFeB magnet at three magnet temperatures, set as
+the design's magnet.temperature_C; the solve takes the library magnet (given
+at 20 C) to that temperature. The
 magnet is a placeholder, not a datasheet grade, so the numbers show how the
 remanence temperature coefficient carries through to the motor, not the
 performance of this design. The same loop works for any other magnet entry
 in the library.
 """
 
+import dataclasses
 import math
 import sys
 from pathlib import Path
@@ -45,12 +48,15 @@ def main() -> None:
     print("  temp  remanence   torque  back-EMF")
     print("     C          T      N m         V")
 
+    materials = {design.steel.stator: steel, design.magnet.material: magnet}
     results = []
     for temperature in TEMPERATURES:
-        warm = magnet.at_temperature(temperature)
-        materials = {design.steel.stator: steel, design.magnet.material: warm}
-        emf = back_emf(machine, mesh, materials, speed, points=12)
-        loaded = loaded_torque(machine, mesh, materials, CURRENT, points=12)
+        hot = machine_for(
+            dataclasses.replace(design, magnet=dataclasses.replace(design.magnet, temperature_C=temperature))
+        )
+        warm = magnet.at_temperature(temperature)  # what the solve uses, to print its remanence
+        emf = back_emf(hot, mesh, materials, speed, points=12)
+        loaded = loaded_torque(hot, mesh, materials, CURRENT, points=12)
         results.append((temperature, warm.remanence, loaded.mean, emf.amplitude["A"]))
         print(f"{temperature:6.0f} {warm.remanence:10.4f} {loaded.mean:8.4f} {emf.amplitude['A']:9.3f}")
 

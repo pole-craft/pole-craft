@@ -4,6 +4,8 @@ import csv
 import json
 import math
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -255,6 +257,38 @@ def test_whole_and_decimal_numbers_are_the_same_case(base, tmp_path) -> None:
     assert evaluate.calls == []
 
 
+@pytest.mark.parametrize(
+    "lists",
+    [
+        {TURNS: list(np.arange(18, 21))},
+        {TURNS: [np.int32(18), np.int64(20)]},
+        {WIRE: [np.float32(0.3), np.float64(0.4)], TURNS: [np.int16(20)]},
+    ],
+)
+def test_numpy_numbers_in_the_lists_work_with_a_store_and_resume(base, lists, tmp_path) -> None:
+    store = tmp_path / "sweep.jsonl"
+    count = math.prod(len(values) for values in lists.values())
+    first = run_sweep(base, lists, Counting(), store=store)
+    assert len(first.ok) == count
+    # Plain Python numbers everywhere: in the cases, the table and the store.
+    for case in first.cases:
+        assert all(type(value) in (int, float) for value in case.values.values())
+    assert all(type(row[TURNS]) is int for row in first.table())
+    assert len(store.read_text(encoding="utf-8").splitlines()) == count + 1
+    evaluate = Counting()
+    again = run_sweep(base, lists, evaluate, store=store)
+    assert evaluate.calls == [] and all(case.resumed for case in again.cases)
+    assert [case.values for case in again.cases] == [case.values for case in first.cases]
+
+
+def test_a_numpy_whole_number_is_the_same_case_as_a_python_one(base, tmp_path) -> None:
+    store = tmp_path / "sweep.jsonl"
+    run_sweep(base, {TURNS: list(np.arange(18, 21))}, Counting(), store=store)
+    evaluate = Counting()
+    run_sweep(base, {TURNS: [18, 19.0, 20]}, evaluate, store=store)
+    assert evaluate.calls == []
+
+
 def test_a_line_cut_short_by_a_stop_is_dropped(base, tmp_path) -> None:
     store = tmp_path / "sweep.jsonl"
     lists = {WIRE: [0.3, 0.35, 0.4]}
@@ -324,6 +358,19 @@ def test_a_sweep_of_magnet_grade_against_wire_size_with_a_field_solve(base, eval
         assert thin["torque"] == pytest.approx(thick["torque"], rel=1e-9)
 
 
+@pytest.mark.parametrize(
+    ("path", "values"),
+    [("magnet.temperature_C", [20.0, 100.0]), ("steel.stator_laminated", [False, True]),
+     ("steel.stacking_factor", [0.97, 0.9])],
+)
+def test_magnet_temperature_and_lamination_reach_the_field(base, evaluations, path, values) -> None:
+    pytest.importorskip("gmsh", reason="meshing needs the optional Gmsh package")
+    sweep = run_sweep(base, {path: values}, evaluations.field)
+    first, second = (case.results["torque"] for case in sweep.cases)
+    # A hotter magnet, a laminated stator or a thinner stack of steel each give less torque.
+    assert 0.0 < second < first
+
+
 # In parallel
 
 
@@ -378,17 +425,55 @@ def test_more_workers_than_cases_uses_one_a_case(base, evaluations) -> None:
     assert "with 2 workers" in run_sweep(base, {WIRE: [0.3, 0.4]}, evaluations.copper, workers=2).report()
 
 
-def test_a_crashed_worker_fails_its_cases_and_the_sweep_goes_on(base, evaluations, tmp_path) -> None:
+def test_a_crashed_worker_fails_its_case_and_the_sweep_goes_on(base, evaluations, tmp_path) -> None:
     store = tmp_path / "sweep.jsonl"
     lists = {WIRE: [0.3, 0.35, 0.4, 0.45]}
     sweep = run_sweep(base, lists, evaluations.crash, store=store, workers=2)
     assert len(sweep.cases) == 4
     crashed = next(case for case in sweep.cases if case.values[WIRE] == 0.4)
     assert not crashed.ok and "worker process stopped" in crashed.error
-    # Cases lost with the pool are retried from the store; the one that crashes fails again.
+    # Only the crashing case is stored as failed, so only it is run again.
     evaluate = Counting()
     again = run_sweep(base, lists, evaluate, store=store)
     assert len(evaluate.calls) == len(sweep.failed) and len(again.ok) == 4
+
+
+def test_a_crashing_case_fails_alone_and_the_others_finish(base, evaluations, tmp_path) -> None:
+    store = tmp_path / "sweep.jsonl"
+    # The crashing case first, so that it breaks the pool before any other finishes.
+    lists = {WIRE: [0.4, 0.3, 0.35, 0.45, 0.5]}
+    sweep = run_sweep(base, lists, evaluations.crash, store=store, workers=2)
+    assert [case.ok for case in sweep.cases] == [False, True, True, True, True]
+    assert "worker process stopped" in sweep.cases[0].error
+    # Run again with only the crashing case left: it still runs in a worker
+    # process, not in this one, which its crash would stop.
+    again = run_sweep(base, lists, evaluations.crash, store=store, workers=2)
+    assert [case.resumed for case in again.cases] == [False, True, True, True, True]
+    assert not again.cases[0].ok and "worker process stopped" in again.cases[0].error
+
+
+def test_a_parallel_run_without_the_main_guard_raises_one_clear_error(tmp_path) -> None:
+    here = Path(__file__).resolve().parent
+    script = tmp_path / "unguarded.py"
+    # A script that starts a parallel sweep at its top level, with no
+    # if __name__ == "__main__": block around it.
+    script.write_text(
+        "import sys\n"
+        f"sys.path.insert(0, {str(here)!r})\n"
+        "from polecraft.design import load_design\n"
+        "from polecraft.studies.sweep import run_sweep\n"
+        "import sweep_evaluations\n"
+        f"base = load_design({str(ROOT / 'designs' / 'qdd_outer_12s10p.yaml')!r})\n"
+        f"run_sweep(base, {{{WIRE!r}: [0.3, 0.4]}}, sweep_evaluations.copper, workers=2)\n"
+        "print('finished')\n",
+        encoding="utf-8",
+    )
+    run = subprocess.run(
+        [sys.executable, str(script)], capture_output=True, text=True, timeout=300, cwd=tmp_path
+    )
+    assert run.returncode != 0 and "finished" not in run.stdout
+    # The parent's own message (Python's message in each child uses single quotes).
+    assert "before any case finished" in run.stderr and 'if __name__ == "__main__":' in run.stderr
 
 
 @pytest.mark.parametrize("workers", [0, -2, 1.5, True, "4"])

@@ -20,6 +20,14 @@ most torque:
   moves past the MTPA angle, so the best angle is the first one at which
   the voltage fits. Less than the full current can then give more torque
   (beyond the characteristic current), so all sizes of current are tried.
+- Where no advance fits the voltage with the full current, the most torque
+  can be at the largest current that fits, which is then found too.
+
+If the voltage limit cannot drive the current limit through the resistance
+even at standstill (R I >= V), the current is limited to what the voltage
+allows, as in ``polecraft.studies.efficiency``: V / R at standstill, less
+above it. The curve then has no flat part (``base_speed`` is 0) and
+``CurrentLimitWarning`` says the current limit cannot be reached.
 
 The limits are peak phase values. ``phase_limits`` turns a drive's DC bus
 voltage and current limit into them, assuming space-vector modulation in
@@ -27,8 +35,10 @@ its linear range (peak line voltage up to the bus voltage).
 
 What the curve is, and is not:
 
-- Motoring only (positive torque and speed). For a rotor that looks the
-  same along d and q, braking mirrors it.
+- Motoring only (positive torque and speed); braking is not computed. The
+  flux map mirrors in i_q, but the curve under a voltage limit does not:
+  the drop R i adds to the back-EMF when motoring and takes from it when
+  braking, so a braking curve reaches more torque at speed.
 - The torque is the electromagnetic torque of the map, the 2D model times
   the stack length. Core loss, friction and windage, which take some of it
   before the shaft, and the end effects of a short machine, are not taken
@@ -44,6 +54,7 @@ What the curve is, and is not:
 from __future__ import annotations
 
 import math
+import warnings
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -61,6 +72,12 @@ LEVELS = 48
 ANGLES = 256
 # A voltage this far over the limit, as a part of it, still counts as within.
 SLACK = 1e-9
+# Halvings of the step in which the largest current the voltage allows is found.
+EDGE_STEPS = 50
+
+
+class CurrentLimitWarning(UserWarning):
+    """The voltage limit cannot drive the current limit through the resistance; less was used."""
 
 
 def phase_limits(
@@ -101,8 +118,10 @@ class TorqueSpeed:
     current_limit: float  # A, peak phase
     resistance: float  # ohm, phase
     end_inductance: float  # H, added to both axes
-    base_speed: float  # mechanical rad/s; the curve is flat up to here
-    base_torque: float  # N m, the torque on the flat part
+    # Mechanical rad/s; the curve is flat up to here. 0 when the voltage
+    # cannot drive the current limit even at standstill.
+    base_speed: float
+    base_torque: float  # N m, the torque on the flat part, or at standstill
 
     @property
     def voltage(self) -> NDArray[np.float64]:
@@ -201,6 +220,43 @@ class _Machine:
         )
         return self.torque(size, angle), float(angle)
 
+    def least_voltage(self, size: float, omega: float) -> tuple[float, float]:
+        """Lowest voltage over advances from MTPA to pi/2, and its advance."""
+        start = self.best_angle(size)
+        grid = np.linspace(start, 0.5 * math.pi, ANGLES)
+        *_, v_d, v_q = self.state(np.full(ANGLES, size), grid, omega)
+        volts = np.hypot(v_d, v_q)
+        k = int(np.argmin(volts))
+        low, high = grid[max(k - 1, 0)], grid[min(k + 1, ANGLES - 1)]
+        if high > low:
+            found = minimize_scalar(
+                lambda angle: self.voltage(size, angle, omega),
+                bounds=(low, high),
+                method="bounded",
+                options={"xatol": 1e-12},
+            )
+            if found.fun < volts[k]:
+                return float(found.fun), float(found.x)
+        return float(volts[k]), float(grid[k])
+
+    def edge(
+        self, fits: float, fails: float, omega: float, limit: float
+    ) -> tuple[float, float, float]:
+        """Torque, size and advance of the largest current the voltage can drive at all.
+
+        ``fits`` is a size of current some advance fits the voltage limit
+        with, ``fails`` a larger one none does. At the largest size between
+        them only the advance of least voltage fits.
+        """
+        for _ in range(EDGE_STEPS):
+            middle = 0.5 * (fits + fails)
+            if self.least_voltage(middle, omega)[0] <= limit:
+                fits = middle
+            else:
+                fails = middle
+        angle = self.least_voltage(fits, omega)[1]
+        return self.torque(fits, angle), fits, angle
+
 
 def torque_speed(
     fmap: FluxMap,
@@ -221,10 +277,13 @@ def torque_speed(
     ``end_inductance`` the end-turn inductance in H that the 2D map leaves
     out (``polecraft.core.winding.end_winding_inductance``).
 
-    Raises ValueError for limits or a resistance that are not positive
-    numbers, a negative or non-finite speed, a map that does not cover the
-    currents, or a voltage that cannot drive the current limit even at
-    standstill.
+    Warns with ``CurrentLimitWarning`` if the voltage cannot drive the
+    current limit through the resistance even at standstill; the curve is
+    then that of the current the voltage allows.
+
+    Raises ValueError for limits that are not positive numbers, a negative
+    resistance or end inductance, a negative or non-finite speed, or a map
+    that does not cover the currents.
     """
     for name, value in (("voltage", voltage), ("current", current)):
         if not (math.isfinite(value) and value > 0.0):
@@ -244,53 +303,77 @@ def torque_speed(
             f"the flux map must cover d currents from {-current:g} to 0 A and q currents "
             f"from 0 to {current:g} A for a current limit of {current:g} A"
         )
-    if resistance * current >= voltage:
-        raise ValueError(
-            f"a voltage of {voltage:g} V cannot drive {current:g} A through {resistance:g} ohm"
-        )
-
     motor = _Machine(fmap, resistance, end_inductance)
     pole_pairs = fmap.pole_pairs
-    rated_angle = motor.best_angle(current)
-    i_d, i_q, psi_d, psi_q, base_torque, _, _ = motor.state(current, rated_angle, 0.0)
-    # Base speed: |v| reaches the limit with the MTPA current at the limit.
-    # |v|^2 is a quadratic in the electrical speed w.
-    a = float(psi_d**2 + psi_q**2)
-    b = float(2.0 * resistance * (i_q * psi_d - i_d * psi_q))
-    c = resistance**2 * current**2 - voltage**2
-    base_speed = (-b + math.sqrt(b * b - 4.0 * a * c)) / (2.0 * a) / pole_pairs
+    driven = resistance * current < voltage
+    if driven:
+        rated = current
+    else:
+        # At standstill |v| = R |i| at any advance, so V / R is the most current.
+        rated = voltage / resistance
+        warnings.warn(
+            f"a voltage of {voltage:g} V cannot drive {current:g} A through {resistance:g} ohm; "
+            f"the current is limited to what the voltage allows, {rated:g} A at standstill",
+            CurrentLimitWarning,
+            stacklevel=2,
+        )
+    rated_angle = motor.best_angle(rated)
+    i_d, i_q, psi_d, psi_q, base_torque, _, _ = motor.state(rated, rated_angle, 0.0)
+    if driven:
+        # Base speed: |v| reaches the limit with the MTPA current at the limit.
+        # |v|^2 is a quadratic in the electrical speed w.
+        a = float(psi_d**2 + psi_q**2)
+        b = float(2.0 * resistance * (i_q * psi_d - i_d * psi_q))
+        c = resistance**2 * current**2 - voltage**2
+        base_speed = (-b + math.sqrt(b * b - 4.0 * a * c)) / (2.0 * a) / pole_pairs
+    else:
+        base_speed = 0.0
 
     levels = current * np.arange(1, LEVELS + 1) / LEVELS
     columns = {name: np.full(speeds.size, np.nan) for name in ("t", "size", "angle")}
     for n, speed in enumerate(speeds):
         omega = pole_pairs * speed
         if speed <= base_speed:
-            best = (float(base_torque), current, rated_angle)
+            best = (float(base_torque), rated, rated_angle)
         else:
             found = []
             for size in levels:
                 result = motor.weakened(float(size), omega, voltage)
                 if result is not None:
                     found.append((result[0], float(size), result[1]))
-            if not found:
+            # Where the full current fits no advance, the largest current that
+            # does can give the most torque: always so when R I alone is over V.
+            edge = None
+            below = max((size for _, size, _ in found), default=0.0)
+            if below < current and motor.least_voltage(current, omega)[0] > voltage:
+                above = float(levels[np.searchsorted(levels, below, side="right")])
+                if below > 0.0 or motor.least_voltage(1e-9 * current, omega)[0] <= voltage:
+                    edge = motor.edge(below, above, omega, voltage)
+            if not found and edge is None:
                 continue
-            best = max(found)
-            j = int(np.flatnonzero(levels == best[1])[0])
-            low, high = levels[max(j - 1, 0)], levels[min(j + 1, LEVELS - 1)]
-            if high > low:
+            best = max(found) if found else edge
+            if found:
+                j = int(np.flatnonzero(levels == best[1])[0])
+                low, high = levels[max(j - 1, 0)], levels[min(j + 1, LEVELS - 1)]
+                if high > low:
 
-                def lost(size: float, omega: float = omega) -> float:
-                    # A current the voltage cannot fit counts as no torque,
-                    # worse than any motoring point.
-                    result = motor.weakened(size, omega, voltage)
-                    return -result[0] if result else 0.0
+                    def lost(size: float, omega: float = omega) -> float:
+                        # A current the voltage cannot fit counts as no torque,
+                        # worse than any motoring point.
+                        result = motor.weakened(size, omega, voltage)
+                        return -result[0] if result else 0.0
 
-                refined = minimize_scalar(
-                    lost, bounds=(low, high), method="bounded", options={"xatol": 1e-9 * current}
-                )
-                if -refined.fun > best[0]:
-                    result = motor.weakened(float(refined.x), omega, voltage)
-                    best = (result[0], float(refined.x), result[1])
+                    refined = minimize_scalar(
+                        lost,
+                        bounds=(low, high),
+                        method="bounded",
+                        options={"xatol": 1e-9 * current},
+                    )
+                    if -refined.fun > best[0]:
+                        result = motor.weakened(float(refined.x), omega, voltage)
+                        best = (result[0], float(refined.x), result[1])
+            if edge is not None and edge[0] > best[0]:
+                best = edge
         columns["t"][n], columns["size"][n], columns["angle"][n] = best
 
     reached = np.isfinite(columns["t"])

@@ -72,6 +72,10 @@ u8:
   # there and 2559 uH in the text.
   effective_inductance_H: 69.0e-6
   torque_constant_Nm_per_A: 0.14
+  # Table 1. Figure 1 marks the rotor and stator thicknesses (t_r, t_s)
+  # on a photograph but gives no figure for them.
   gap_radius_mm: 40.8
   stack_length_mm: 8.0
   turns_per_coil: 16              # "approximately", by visual inspection
+  # T-Motor's own published specification for the U8, not urs2022.
+  rotor_outer_diameter_mm: 87.0
