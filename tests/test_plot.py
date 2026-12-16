@@ -396,6 +396,38 @@ def test_region_outlines_can_be_drawn_over_the_field(geometry: Geometry) -> None
         assert path.vertices[0] == pytest.approx(path.vertices[-1])
 
 
+def outline_paths(figure) -> list[np.ndarray]:
+    (drawn,) = [c for c in figure.axes[0].collections if c.get_label() == "outlines"]
+    return [path.vertices for path in drawn.get_paths()]
+
+
+def test_rotor_outlines_turn_with_the_rotor(geometry: Geometry) -> None:
+    problem, solution = field_model()
+    still = outline_paths(draw_field(problem, solution, outlines=geometry))
+    turn = 0.3
+    turned = outline_paths(draw_field(problem, solution, outlines=geometry, rotor_turn=turn))
+    rotation = np.array([[math.cos(turn), -math.sin(turn)], [math.sin(turn), math.cos(turn)]])
+    stator = len(geometry.stator)
+    for before, after in zip(still[:stator], turned[:stator]):
+        assert np.allclose(after, before)  # the stator stays
+    for before, after in zip(still[stator:], turned[stator:]):
+        assert np.allclose(after, before @ rotation.T)  # the rotor turns counter-clockwise
+    for wrong in (math.nan, math.inf):
+        with pytest.raises(ValueError, match="rotor_turn"):
+            draw_field(problem, solution, outlines=geometry, rotor_turn=wrong)
+
+
+def test_the_view_can_be_fixed(geometry: Geometry) -> None:
+    problem, solution = field_model()
+    figure = draw_field(problem, solution, extent=(-7.0, 8.0, -2.0, 9.0))
+    axes = figure.axes[0]
+    assert axes.get_xlim() == pytest.approx((-7.0, 8.0))
+    assert axes.get_ylim() == pytest.approx((-2.0, 9.0))
+    for wrong in ((1.0, 0.0, 0.0, 1.0), (0.0, 1.0, 2.0, 2.0), (0.0, math.nan, 0.0, 1.0), (0.0, 1.0)):
+        with pytest.raises(ValueError, match="extent"):
+            draw_field(problem, solution, extent=wrong)
+
+
 def test_field_lines_show_even_at_the_top_of_the_colour_scale() -> None:
     problem, solution = field_model()
     figure = draw_field(problem, solution)
@@ -427,8 +459,14 @@ def test_field_picture_passes_its_options_to_the_drawing(
         return real(*arguments, **keywords)
 
     monkeypatch.setattr(plot, "draw_field", recording)
-    plot_field(problem, solution, tmp_path / "f.png", title="t", lines=7, largest=2.0, outlines=geometry)
-    assert seen == {"title": "t", "lines": 7, "largest": 2.0, "outlines": geometry}
+    plot_field(
+        problem, solution, tmp_path / "f.png", title="t", lines=7, largest=2.0, outlines=geometry,
+        rotor_turn=0.1, extent=(-6.0, 6.0, -6.0, 6.0),
+    )
+    assert seen == {
+        "title": "t", "lines": 7, "largest": 2.0, "outlines": geometry,
+        "rotor_turn": 0.1, "extent": (-6.0, 6.0, -6.0, 6.0),
+    }
 
 
 def test_field_picture_is_written_in_each_file_type(tmp_path: Path) -> None:

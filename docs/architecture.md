@@ -10,7 +10,7 @@ rotor angle. Torque and the flux linked by each phase are read off the
 solved field. Studies over many solves give cogging, back-EMF, losses,
 flux and efficiency maps, and sweeps over design values.
 What is not built yet: a real magnet grade, and any machine other than the
-outer-rotor one. The command line solves at rotor angle 0 only.
+outer-rotor one.
 
 ## From design file to results
 
@@ -76,7 +76,8 @@ saves a picture with `polecraft/plot.py`. `polecraft/timing.py` times the
 stages. `examples/mesh_a_design.py` does the same from Python.
 
 `polecraft solve` runs all six steps with stand-in materials and draws
-the field; `polecraft report` runs studies and writes a report.
+the field; `polecraft report` runs studies and writes a report, and
+`polecraft animate` draws the field as the rotor turns.
 
 ## What each package does
 

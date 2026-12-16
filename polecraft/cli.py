@@ -131,6 +131,52 @@ def _parser() -> argparse.ArgumentParser:
     report.add_argument(
         "--solver", help="sparse solver to use (default: superlu); see polecraft.core.compute",
     )
+
+    animate = commands.add_parser(
+        "animate", help="save an animation of the field as the rotor turns, GIF or MP4 (needs Gmsh)",
+        description="Mesh a design, solve its field at a series of rotor angles with the phase "
+        "currents following the rotor, and join the pictures into a GIF, or an MP4 if ffmpeg is "
+        "installed. Every frame has the same colour scale and view. Materials come from the "
+        "material library; a grade it does not hold is replaced by a library placeholder. "
+        + GMSH_NOTE,
+    )
+    animate.add_argument("design", type=Path, help="design file (YAML)")
+    animate.add_argument(
+        "-o", "--output", type=Path,
+        help="animation to write, .gif or .mp4 (default: <design name>_animation.gif)",
+    )
+    animate.add_argument(
+        "--current", type=float, default=0.0,
+        help="peak phase current in amperes (default: 0, magnets only)",
+    )
+    animate.add_argument(
+        "--advance", type=float, default=0.0,
+        help="angle of the current ahead of the back-EMF, in electrical degrees (default: 0)",
+    )
+    animate.add_argument("--frames", type=int, default=24, help="number of frames (default: 24)")
+    animate.add_argument(
+        "--start", type=float, default=0.0, help="rotor angle of the first frame, degrees (default: 0)",
+    )
+    animate.add_argument(
+        "--span", type=float,
+        help="rotor angle the frames cover, mechanical degrees (default: one electrical cycle)",
+    )
+    animate.add_argument("--fps", type=float, default=12.0, help="frames a second (default: 12)")
+    animate.add_argument(
+        "--workers", type=int, default=1,
+        help="processes drawing frames at once (default: 1)",
+    )
+    animate.add_argument(
+        "--full", action="store_true",
+        help="show the whole machine, not only the slice that repeats",
+    )
+    animate.add_argument(
+        "--size", type=float, default=1.0,
+        help="scale of the triangles; 0.5 halves their edges (default: 1)",
+    )
+    animate.add_argument(
+        "--solver", help="sparse solver to use (default: superlu); see polecraft.core.compute",
+    )
     return parser
 
 
@@ -334,13 +380,43 @@ def _library_model(name: str, placeholder: str, kind: type) -> Any:
     return model
 
 
+def _library_materials(design: Design) -> dict[str, Any]:
+    """Grade name to model for the design's steels and magnet: library entries, else placeholders."""
+    from polecraft.core.materials import BHCurve, Magnet
+
+    steels = {
+        name: _library_model(name, PLACEHOLDER_STEEL, BHCurve)
+        for name in (design.steel.stator, design.steel.rotor)
+    }
+    if design.magnet.material in steels:
+        raise ValueError(
+            f"{design.magnet.material} is named as the magnet and as a steel; give them different names"
+        )
+    magnet = _library_model(design.magnet.material, PLACEHOLDER_MAGNET, Magnet)
+    return {**steels, design.magnet.material: magnet}
+
+
+def _print_materials(design: Design, materials: dict[str, Any]) -> None:
+    """Where each part's model came from, one line each."""
+    for part, name in (
+        ("stator steel", design.steel.stator),
+        ("rotor steel", design.steel.rotor),
+        ("magnet", design.magnet.material),
+    ):
+        origin = materials[name].origin
+        source = (
+            "from the material library" if not origin.placeholder or origin.name == name
+            else f"not in the material library: {origin.name} stands in"
+        )
+        print(f"  {part} {name}: {source}")
+
+
 def _report(arguments: argparse.Namespace) -> int:
     timings = Timings()
     with timings.stage("load libraries"):
         from polecraft.core.mesh import build_mesh, require_gmsh
 
         require_gmsh()
-        from polecraft.core.materials import BHCurve, Magnet
         from polecraft.plot import picture_path, plot_field
         from polecraft.studies.back_emf import back_emf
         from polecraft.studies.copper_loss import copper_loss
@@ -365,17 +441,7 @@ def _report(arguments: argparse.Namespace) -> int:
     output.parent.mkdir(parents=True, exist_ok=True)
     picture = picture_path(output.with_name(f"{output.stem}_field.png"))
     with timings.stage("materials"):
-        steels = {
-            name: _library_model(name, PLACEHOLDER_STEEL, BHCurve)
-            for name in (design.steel.stator, design.steel.rotor)
-        }
-        magnet = _library_model(design.magnet.material, PLACEHOLDER_MAGNET, Magnet)
-        if design.magnet.material in steels:
-            raise ValueError(
-                f"{design.magnet.material} is named as the magnet and as a steel; "
-                "give them different names"
-            )
-        materials = {**steels, design.magnet.material: magnet}
+        materials = _library_materials(design)
     with timings.stage("geometry"):
         machine = machine_for(design)
         geometry = machine.build_geometry()
@@ -437,17 +503,7 @@ def _report(arguments: argparse.Namespace) -> int:
         )
 
     print(f"{arguments.design.name}: {design.slots} slots, {design.poles} poles")
-    for part, name, model in (
-        ("stator steel", design.steel.stator, steels[design.steel.stator]),
-        ("rotor steel", design.steel.rotor, steels[design.steel.rotor]),
-        ("magnet", design.magnet.material, magnet),
-    ):
-        origin = model.origin
-        source = (
-            "from the material library" if not origin.placeholder or origin.name == name
-            else f"not in the material library: {origin.name} stands in"
-        )
-        print(f"  {part} {name}: {source}")
+    _print_materials(design, materials)
     print(f"  mean torque: {loaded.mean:.3f} N m at {current:g} A peak")
     print(f"  torque constant: {loaded.constant:.4f} N m per A peak")
     print(f"  report: {written}")
@@ -456,7 +512,59 @@ def _report(arguments: argparse.Namespace) -> int:
     return 0
 
 
-COMMANDS = {"mesh": _mesh, "solve": _solve, "report": _report}
+def _animate(arguments: argparse.Namespace) -> int:
+    timings = Timings()
+    with timings.stage("load libraries"):
+        from polecraft.core.mesh import build_mesh, require_gmsh
+
+        require_gmsh()
+        from polecraft.studies.animation import animate, check_animation
+
+    # Checked before any work, so that a mistyped option does not cost a solve.
+    for name in ("current", "advance"):
+        if not math.isfinite(getattr(arguments, name)):
+            raise ValueError(f"{name} must be a finite number, not {getattr(arguments, name)}")
+    span = None if arguments.span is None else math.radians(arguments.span)
+    output = check_animation(
+        arguments.output or Path(f"{arguments.design.stem}_animation.gif"),
+        arguments.frames, math.radians(arguments.start), span, arguments.fps, arguments.workers,
+    )
+
+    with timings.stage("load design"):
+        design = load_design(arguments.design)
+    _print_warnings(design, arguments.design)
+    with timings.stage("materials"):
+        materials = _library_materials(design)
+    with timings.stage("geometry"):
+        machine = machine_for(design)
+        geometry = machine.build_geometry(full=arguments.full)
+    with timings.stage("mesh"):
+        mesh = build_mesh(geometry, size=arguments.size)
+    result = animate(
+        machine, mesh, materials, output,
+        current=arguments.current, advance=math.radians(arguments.advance),
+        frames=arguments.frames, start=math.radians(arguments.start), span=span,
+        outlines=geometry, title=f"{arguments.design.name}, {arguments.current:g} A peak",
+        fps=arguments.fps, workers=arguments.workers, solver=arguments.solver,
+    )
+    for name, seconds in result.timings.stages:
+        timings.add(name, seconds)
+
+    shown = "whole machine" if arguments.full else "repeating slice"
+    first, last = (math.degrees(angle) for angle in (result.angles[0], result.angles[-1]))
+    print(f"{arguments.design.name}: {design.slots} slots, {design.poles} poles, {shown}")
+    _print_materials(design, materials)
+    print(
+        f"  frames: {result.frames}, rotor from {first:g} to {last:g} degrees, "
+        f"{arguments.current:g} A peak"
+    )
+    print(f"  colour scale: 0 to {result.largest:.2f} T in every frame")
+    print(f"  animation: {result.path}")
+    print(timings.report())
+    return 0
+
+
+COMMANDS = {"mesh": _mesh, "solve": _solve, "report": _report, "animate": _animate}
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -645,6 +645,66 @@ def test_report_command_takes_the_format_from_the_design_file(
     assert (tmp_path / "designs" / "reports" / "motor_report_field.png").exists()
 
 
+
+# The animate command
+
+
+def gif_frame_count(path: Path) -> int:
+    from PIL import Image
+
+    with Image.open(path) as image:
+        return image.n_frames
+
+
+def test_animate_command_writes_a_gif_of_the_turning_rotor(
+    needs_gmsh: None, tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    design = design_with_report(tmp_path, None)
+    out_file = tmp_path / "turning.gif"
+    code = main([
+        "animate", str(design), "--current", "5", "--frames", "3", "--span", "36", "-o", str(out_file),
+    ])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert out_file.read_bytes().startswith(b"GIF89a") and gif_frame_count(out_file) == 3
+    assert f"animation: {out_file}" in out
+    assert "frames: 3, rotor from 0 to 24 degrees, 5 A peak" in out
+    assert "magnet N42SH: not in the material library: generic_NdFeB_placeholder stands in" in out
+    assert "Timing" in out and "draw frames" in out
+
+
+def test_animate_command_names_its_file_after_the_design(
+    needs_gmsh: None, tmp_path: Path, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    design = design_with_report(tmp_path / "designs", None)
+    monkeypatch.chdir(tmp_path)
+    assert main(["animate", str(design), "--frames", "2", "--full"]) == 0
+    assert "whole machine" in capsys.readouterr().out
+    assert gif_frame_count(tmp_path / "motor_animation.gif") == 2
+
+
+def test_animate_command_checks_its_options_before_any_work(
+    gmsh_or_stand_in: None, tmp_path: Path, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import polecraft.studies.animation as animation
+
+    monkeypatch.setattr(animation, "find_ffmpeg", lambda: None)
+    design = design_with_report(tmp_path, None)
+    for arguments, message in [
+        (["-o", str(tmp_path / "a.png")], "must end in .gif or .mp4"),
+        (["-o", str(tmp_path / "a.mp4")], "an MP4 needs ffmpeg, which was not found"),
+        (["-o", str(tmp_path / "nowhere" / "a.gif")], "does not exist"),
+        (["--frames", "0"], "frames must be a whole number of at least 1"),
+        (["--fps", "0"], "fps must be a number of frames a second above zero"),
+        (["--span", "-10"], "span must be an angle above zero"),
+        (["--current", "nan"], "current must be a finite number"),
+        (["--workers", "0"], "workers must be a whole number"),
+    ]:
+        assert main(["animate", str(design), *arguments]) == 1
+        assert message in capsys.readouterr().err
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["motor.yaml"]
+
+
 # Failures
 
 
@@ -759,6 +819,7 @@ COMMANDS = {
     "mesh": (["mesh", "nowhere.yaml"], True),
     "solve": (["solve", "nowhere.yaml"], True),
     "report": (["report", "nowhere.yaml", "--current", "5"], True),
+    "animate": (["animate", "nowhere.yaml"], True),
 }
 
 

@@ -142,6 +142,8 @@ def draw_field(
     lines: int = 25,
     largest: float | None = None,
     outlines: Geometry | None = None,
+    rotor_turn: float = 0.0,
+    extent: tuple[float, float, float, float] | None = None,
 ) -> Figure:
     """Draw a solved field and return the figure.
 
@@ -151,8 +153,12 @@ def draw_field(
     density is high. ``largest`` is the top of the colour scale in tesla;
     left out, it is the largest flux density in the model. With
     ``outlines``, the outline of every region of that geometry is drawn
-    too, as built, at rotor angle 0: they do not suit a problem whose
-    rotor has been turned. Axes are in millimetres.
+    too, the rotor's turned counter-clockwise by ``rotor_turn`` radians:
+    for a problem on a turned mesh, give the mesh's ``rotor_turn``, the
+    angle its rotor nodes were turned by (in a slice, the rotor angle less
+    whole repeats of the field). Axes are in millimetres; ``extent``,
+    (left, right, bottom, top) in millimetres, fixes what they show, so that
+    pictures at several rotor angles have the same view.
     """
     if solution.potential.shape != (len(problem.nodes),) or solution.flux_density.shape != (
         len(problem.triangles),
@@ -161,6 +167,16 @@ def draw_field(
         raise ValueError("the solution does not belong to this problem: the sizes differ")
     if isinstance(lines, bool) or not isinstance(lines, (int, np.integer)) or lines < 0:
         raise ValueError(f"lines must be a whole number, zero or more, not {lines!r}")
+    if not math.isfinite(rotor_turn):
+        raise ValueError(f"rotor_turn must be a finite angle in radians, not {rotor_turn}")
+    if extent is not None:
+        if len(extent) != 4 or not all(math.isfinite(value) for value in extent) or not (
+            extent[0] < extent[1] and extent[2] < extent[3]
+        ):
+            raise ValueError(
+                f"extent must be (left, right, bottom, top) in millimetres, left below right "
+                f"and bottom below top, not {extent!r}"
+            )
     flux_density = np.hypot(solution.flux_density[:, 0], solution.flux_density[:, 1])
     if largest is None:
         # With no field at all there is still a scale to draw.
@@ -178,7 +194,10 @@ def draw_field(
         surface, facecolors=flux_density, cmap=FIELD_COLOURS, vmin=0.0, vmax=largest
     )
     if outlines is not None:
-        loops = [region.polygon(1e-6) * 1e3 for region in outlines.regions]
+        cos, sin = math.cos(rotor_turn), math.sin(rotor_turn)
+        turn = np.array([[cos, sin], [-sin, cos]])  # rows times this turn them counter-clockwise
+        loops = [region.polygon(1e-6) * 1e3 for region in outlines.stator]
+        loops += [region.polygon(1e-6) @ turn * 1e3 for region in outlines.rotor]
         axes.add_collection(
             LineCollection(
                 [np.vstack([loop, loop[:1]]) for loop in loops],
@@ -194,6 +213,9 @@ def draw_field(
         )
         drawn.set_label("field lines")
     axes.set_aspect("equal")
+    if extent is not None:
+        axes.set_xlim(extent[0], extent[1])
+        axes.set_ylim(extent[2], extent[3])
     axes.set_xlabel("x (mm)")
     axes.set_ylabel("y (mm)")
     if title:
@@ -216,6 +238,8 @@ def plot_field(
     lines: int = 25,
     largest: float | None = None,
     outlines: Geometry | None = None,
+    rotor_turn: float = 0.0,
+    extent: tuple[float, float, float, float] | None = None,
 ) -> Path:
     """Save a picture of a solved field. Returns the file written.
 
@@ -225,7 +249,8 @@ def plot_field(
     """
     path = picture_path(path)
     figure = draw_field(
-        problem, solution, title=title, lines=lines, largest=largest, outlines=outlines
+        problem, solution, title=title, lines=lines, largest=largest, outlines=outlines,
+        rotor_turn=rotor_turn, extent=extent,
     )
     figure.savefig(path, dpi=200, bbox_inches="tight")
     return path
