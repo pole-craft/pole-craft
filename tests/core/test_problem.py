@@ -682,23 +682,14 @@ def test_build_problem_rejects_invalid_triangle_region(reference, invalid_label)
         )
 
 
-def test_build_problem_rejects_invalid_air_gap_triangle_region() -> None:
-    pytest.importorskip("gmsh", reason="meshing needs the optional Gmsh package")
-    from polecraft.core.mesh import build_mesh
-    from polecraft.design import load_design
-    from polecraft.machines import machine_for
-
-    root = Path(__file__).resolve().parents[2]
-    machine = machine_for(load_design(root / "designs" / "qdd_outer_36s42p.yaml"))
-    geometry = machine.build_geometry(full=True)
-    mesh = build_mesh(geometry)
-
-    gap_label = len(geometry.regions)
-    gap_triangles = np.flatnonzero(mesh.triangle_region == gap_label)
-    assert len(gap_triangles) > 0
+def test_a_label_past_the_air_gap_is_refused(reference: dict) -> None:
+    mesh = reference["mesh"]
+    band_label = mesh.region_names.index("band")
+    band_triangles = np.flatnonzero(mesh.triangle_region == band_label)
+    assert len(band_triangles) > 0
 
     corrupted_regions = mesh.triangle_region.copy()
-    corrupted_regions[gap_triangles[0]] = gap_label + 1
+    corrupted_regions[band_triangles[0]] = len(mesh.region_names)
 
     corrupted_mesh = replace(
         mesh,
@@ -706,7 +697,7 @@ def test_build_problem_rejects_invalid_air_gap_triangle_region() -> None:
     )
 
     with pytest.raises(MeshMismatch, match="invalid labels"):
-        build_problem(machine, corrupted_mesh, MATERIALS)
+        build_problem(reference["machine"], corrupted_mesh, MATERIALS)
 
 
 def test_build_problem_rejects_wrong_number_of_triangle_region_labels(reference):
