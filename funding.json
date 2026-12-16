@@ -1,0 +1,187 @@
+{
+  "$schema": "https://fundingjson.org/schema/v1.1.1.json",
+  "version": "v1.1.1",
+  "entity": {
+    "type": "individual",
+    "role": "owner",
+    "name": "Varun Pandithurai",
+    "email": "varunpmas@gmail.com",
+    "description": "Student in India and the creator and sole maintainer of Pole-Craft, an open-source tool for designing and simulating the electric motors used in quasi-direct-drive (QDD) robot actuators. I started it because commercial motor design software is expensive and its free student versions cannot be used for commercial work, while the existing open-source field solvers are general-purpose and slow to use for exploring many motor designs. I write the solver, the validation against FEMM and the documentation, and publish releases on PyPI.",
+    "webpageUrl": {
+      "url": "https://github.com/pole-craft"
+    }
+  },
+  "projects": [
+    {
+      "guid": "pole-craft",
+      "name": "Pole-Craft",
+      "description": "Pole-Craft is an open-source Python tool for designing and simulating outer-rotor surface-magnet motors of the kind used in quasi-direct-drive robot actuators. From a short design file it builds the motor's cross-section, meshes it, solves the 2D magnetic field with saturating steel and permanent magnets at any rotor position, and reports torque, back-EMF, cogging torque, torque ripple, inductance, copper and core loss, the torque-speed curve, efficiency maps, a demagnetisation check, mass and inertia. Sweeps of many design variants run in parallel, with optional GPU acceleration. The solver is checked against FEMM, an independent field program, on a 36-slot, 42-pole reference motor: torque within 0.3 %, back-EMF within 0.15 % and d- and q-axis inductance within 1 %; the FEMM results and the scripts that make them are stored with the tests, so every change is checked against them. It is in early development (0.0.x on PyPI as polecraft): there is no measured magnet grade yet, and a comparison with a published measured motor shows gaps that are documented, not hidden. Funding goes to the next phases: a documented-accuracy release with inner-rotor motors and comparisons with published motors, a gear module for actuator-level results, a 3D check of the 2D results through the open-source Elmer solver, and validation against three real motors on a test rig, with the measurements published. Later: design optimisation guided by learned models, with every result checked by a full finite-element solve.",
+      "webpageUrl": {
+        "url": "https://github.com/pole-craft/pole-craft"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/pole-craft/pole-craft",
+        "wellKnown": "https://github.com/pole-craft/pole-craft/blob/main/.well-known/funding-manifest-urls"
+      },
+      "licenses": [
+        "spdx:Apache-2.0"
+      ],
+      "tags": [
+        "scientific-computing",
+        "science",
+        "hardware",
+        "design",
+        "education",
+        "python",
+        "electric-motors",
+        "finite-element-analysis",
+        "robotics",
+        "simulation"
+      ]
+    }
+  ],
+  "funding": {
+    "channels": [
+      {
+        "guid": "bank-india",
+        "type": "bank",
+        "address": "Bank account in India; details shared on request by email.",
+        "description": "Direct transfer to the maintainer's bank account in India. Write to the contact email for account details and an invoice or receipt."
+      }
+    ],
+    "plans": [
+      {
+        "guid": "maintainer-stipend",
+        "status": "active",
+        "name": "Maintainer stipend, 12 months",
+        "description": "Part-time development of Pole-Craft over one year, against these public milestones. M1 (months 1-3): release 0.1.0 with documented accuracy - an automated benchmark suite against stored FEMM results, inner-rotor motors, a written comparison with published measured motors with every difference explained, and a quick start and worked example. M2 (months 4-5): release 0.2.0 with a gear module - output torque and speed, reflected inertia and backdrive torque, and choosing a motor and gear ratio together. M3 (months 6-10): release 0.3.0 with a 3D check - lengthwise geometry with end windings and overhang, a 3D model solved with the open-source Elmer solver, and a comparison of 2D and 3D results that tests the short-stack correction. M4 (months 11-12): validation against three motors on the static test rig (see that plan): resistance, inductance, back-EMF and torque against current measured and compared with Pole-Craft, and a published report of the measured error. Each milestone is a tagged release on PyPI with its tests passing on Windows, Linux and macOS.",
+        "amount": 25000,
+        "currency": "INR",
+        "frequency": "monthly",
+        "channels": [
+          "bank-india"
+        ]
+      },
+      {
+        "guid": "static-test-rig",
+        "status": "active",
+        "name": "Static motor test rig and three test motors",
+        "description": "Hardware for milestone M4. Three outer-rotor surface-magnet motors with different slot and pole counts: a U8-class motor of the kind used in the MIT Mini Cheetah actuator, a mid-size 8108- or 6374-class motor, and a small 12-slot, 14-pole motor. Each is measured, then taken apart to measure its real geometry. Also: open-source motor controllers, a locked-rotor torque fixture with a load cell and lever arm, an LCR meter, a 48 V bench supply, wiring, couplings and spares. Includes shipping, customs duty and GST on imported items, budgeted at about 35 % of their price; duty exemption through the maintainer's institution is being pursued, and any amount saved goes to the dynamometer plan. All measurement data and the comparison are published in the repository under the project's licence.",
+        "amount": 300000,
+        "currency": "INR",
+        "frequency": "one-time",
+        "channels": [
+          "bank-india"
+        ]
+      },
+      {
+        "guid": "material-data",
+        "status": "active",
+        "name": "Measured magnet and steel data",
+        "description": "Pole-Craft's largest stated gap is that it has no measured magnet grade. This buys NdFeB magnet samples of the grades used in QDD motors and pays for their demagnetisation curves to be measured at temperature by a test laboratory, and pays for loss and BH measurements of laminations taken from the test motors. The measured curves are added to the material library with their source and published under the project's licence. Estimate; quotes to follow.",
+        "amount": 120000,
+        "currency": "INR",
+        "frequency": "one-time",
+        "channels": [
+          "bank-india"
+        ]
+      },
+      {
+        "guid": "lab-tools-safety",
+        "status": "active",
+        "name": "Teardown tools, safety and calibration",
+        "description": "Tools to measure the test motors' real geometry after testing (micrometer, calipers, gaussmeter, bearing puller), safety equipment for the rig (enclosure, emergency stop, fuses, current-limited supply) and calibration of the load cell and meters, so that the published measurements have a stated accuracy. Estimate.",
+        "amount": 90000,
+        "currency": "INR",
+        "frequency": "one-time",
+        "channels": [
+          "bank-india"
+        ]
+      },
+      {
+        "guid": "compute-3d",
+        "status": "active",
+        "name": "Computing for the 3D check",
+        "description": "Milestone M3 solves 3D models with the open-source Elmer solver, which needs far more memory than the 2D work: a memory upgrade or workstation, or cloud computing time of the same cost. Estimate.",
+        "amount": 100000,
+        "currency": "INR",
+        "frequency": "one-time",
+        "channels": [
+          "bank-india"
+        ]
+      },
+      {
+        "guid": "contingency",
+        "status": "active",
+        "name": "Contingency",
+        "description": "About 10 % of the hardware, materials and computing plans above, for price changes, exchange rates, duty reassessment and replacement of damaged parts. Unspent money is reported and carried to the dynamometer plan.",
+        "amount": 60000,
+        "currency": "INR",
+        "frequency": "one-time",
+        "channels": [
+          "bank-india"
+        ]
+      },
+      {
+        "guid": "dynamometer",
+        "status": "inactive",
+        "name": "Dynamometer (second hardware phase)",
+        "description": "Follows the static rig once its results are published. A load motor with its driver, an in-line rotary torque sensor with an angle encoder, and a rigid aligned frame, to measure the torque-speed curve, efficiency map and losses of the same three motors and compare them with Pole-Craft's predictions. Inactive until the static rig is funded and its report is out.",
+        "amount": 600000,
+        "currency": "INR",
+        "frequency": "one-time",
+        "channels": [
+          "bank-india"
+        ]
+      },
+      {
+        "guid": "design-optimisation",
+        "status": "inactive",
+        "name": "Follow-on: design optimisation with learned models",
+        "description": "Work after milestones M1 to M4, about three months: design optimisation from the design file (baseline optimisers, a Gaussian-process surrogate with Bayesian optimisation), gradients from the solver, a field network trained on the solver's own equations that warm-starts the finite-element solve, and a design policy trained across targets. Alongside it, an open research track compares physics-informed neural networks with the finite-element solver and publishes the results, good or bad. Every reported design result is a full finite-element solve; trained weights are published as versioned, checksummed files. Inactive until a measured magnet grade is in the material library and accuracy is documented.",
+        "amount": 25000,
+        "currency": "INR",
+        "frequency": "monthly",
+        "channels": [
+          "bank-india"
+        ]
+      },
+      {
+        "guid": "ml-compute",
+        "status": "inactive",
+        "name": "GPU computing for learned models",
+        "description": "Cloud GPU time to train the field network, the design policy and the physics-informed neural network research models; the maintainer's laptop GPU has too little memory for the larger runs. Free and research computing programmes are applied for first, and this plan covers only what they do not; it is reduced or closed if they cover it. Trained weights are published as versioned, checksummed files. Inactive with the design-optimisation plan.",
+        "amount": 50000,
+        "currency": "INR",
+        "frequency": "one-time",
+        "channels": [
+          "bank-india"
+        ]
+      },
+      {
+        "guid": "conference",
+        "status": "inactive",
+        "name": "Presenting at an international conference",
+        "description": "Registration, travel, visa and accommodation for presenting Pole-Craft's validation results at one international IEEE conference, if a paper is accepted. Activated only on acceptance.",
+        "amount": 300000,
+        "currency": "INR",
+        "frequency": "one-time",
+        "channels": [
+          "bank-india"
+        ]
+      },
+      {
+        "guid": "any-amount",
+        "status": "active",
+        "name": "Support of any amount",
+        "description": "A one-time contribution of any size towards development, compute and validation.",
+        "amount": 0,
+        "currency": "INR",
+        "frequency": "one-time",
+        "channels": [
+          "bank-india"
+        ]
+      }
+    ]
+  }
+}
