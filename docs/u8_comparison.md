@@ -6,7 +6,7 @@ computes for it. The tests in `tests/studies/test_u8_comparison.py` hold
 the calibration and the verdicts of the checks table, within stated
 tolerances, so those stay true as the code changes. The sensitivity sweeps
 and tables, the cogging figures and the reference-design column were
-computed once (last on 2026-12-04) and are not re-checked by the tests.
+computed once (last on 2026-12-16) and are not re-checked by the tests.
 
 ## Sources
 
@@ -37,7 +37,8 @@ comment saying where it comes from.
   (Katz 2018, section 2.2.1);
 - the rotor's outer diameter, 87 mm (T-Motor's published figure);
 - 36 slots, as in the U8. That agrees with the thesis's cogging, which is
-  mostly at 12 times the electrical frequency: LCM(36, 42) / 21 = 12.
+  mostly at 12 times the electrical frequency: LCM(36, 42) / 21 = 12;
+- the delta connection (Urs 2022, table 1).
 
 Urs 2022 (table 1) gives a gap radius of 40.8 mm and a length of 8.0 mm.
 The radius lies on the design's gap, between the tooth tips at 40.25 mm and
@@ -55,18 +56,29 @@ of 0.95, also an estimate, and the magnet is solved at the 25 °C of the
 bench test. How far the main estimates and the steel move the results is
 shown under "Sensitivity to the estimates" below.
 
-The U8 is delta-connected (Urs 2022). The design describes the star winding
-that behaves the same at the terminals: a delta of N turns per coil acts as
-a star of N / √3 turns. The thesis's currents are line currents, which are
-the phase currents of that star.
+The design is wound in delta, as the U8 is. The thesis's currents are line
+currents, √3 times the current in one delta phase, and the model is solved
+at the phase currents that give them. The studies take the phase currents
+as sinusoidal and leave out the third-harmonic current that the phase
+back-EMFs drive round a closed delta; the design loads with a warning that
+says so. A delta of N turns per coil acts at the terminals as a star of
+N / √3 turns, and the tables below give inductance and resistance for that
+equivalent star phase, a third of a delta phase's, so that they compare
+directly with Katz's figures.
+
+The wire is an estimate: one strand of 0.52 mm, the diameter that keeps
+the copper per slot of the star description used before (14 wires of
+0.5 mm).
 
 ## Calibration
 
 The turns per coil are fitted, not predicted. The measured torque from 0 to
 10 A has a slope of 0.0791 N m/A. The drawn line starts at 0.02 N m, so the
 slope is used rather than torque divided by current. The model matches this
-slope with 7.35 turns. The design uses 7, which gives 0.0753 N m/A, 4.8 %
-low; 8 turns would be 8.8 % high.
+slope with 12.74 turns per coil in delta. The design uses 13, which gives
+0.0808 N m/A, 2.1 % high; 12 turns would be 5.8 % low. In delta one turn
+is a step of about 8 %, against 14 % in the star description used before,
+whose nearest whole number was 4.8 % off.
 
 The fit absorbs everything that sets the magnet's flux per turn: the
 placeholder magnet, the estimated gap, magnet thickness and arc, and the
@@ -84,11 +96,11 @@ against √3 = 1.73.
 
 | Figure | Measured | Model | Verdict |
 |---|---|---|---|
-| Torque constant fall, low current to 40 A | 13 % (stated 12 %) | 2.8 % | **disagrees** |
-| Inductance, star phase | about 30 µH (Katz); 23 µH (U8, 69 µH per delta phase) | 50 µH (49 in 2D, 1 from the end turns) | **disagrees, model 1.7 to 2.2 times higher** |
+| Torque constant fall, low current to 40 A | 13 % (stated 12 %) | 3.2 % | **disagrees** |
+| Inductance, star phase | about 30 µH (Katz); 23 µH (U8, 69 µH per delta phase) | 57 µH (56 in 2D, 1 from the end turns) | **disagrees, model 1.9 to 2.5 times higher** |
 | Cogging, 12th electrical harmonic | 0.019 N m | 0.0007 to 0.0014 N m | not a check, see below |
-| Turns per coil, as a delta | about 16, counted by eye | 7 × √3 = 12.1 | model 24 % lower |
-| Phase resistance at 25 °C, star | 0.093 Ω (U8); 0.130 Ω (Katz, from the thermal figures) | 0.103 Ω | between them; the wire is estimated |
+| Turns per coil, delta | about 16, counted by eye | 13 | model 19 % lower |
+| Phase resistance at 25 °C, star | 0.093 Ω (U8, 0.279 Ω per delta phase); 0.130 Ω (Katz, from the thermal figures) | 0.118 Ω (0.354 Ω per delta phase) | between them; the wire is estimated |
 | Heat capacity | 32 J/K (winding, lumped) | 9.3 J/K (copper alone) | as intended, see below |
 
 ### Sensitivity to the estimates
@@ -106,7 +118,7 @@ with `polecraft.studies.sweep.run_sweep` over every combination of:
 
 That is 160 cases, all of which solved. Each case is compared at the
 measured torque constant, as the design is: its turns are fitted to the
-measured 0.0791 N m/A (between 7.3 and 9.2 turns over the cases), and the
+measured 0.0791 N m/A (between 12.6 and 16.0 delta turns over the cases), and the
 fall and the inductance are solved at the whole numbers on either side and
 taken between them in proportion. The fall is from 5 A to 40 A; Ld and Lq are at 10 A,
 with the end-turn part, as in the checks table. The gap, magnet arc, tooth
@@ -116,9 +128,9 @@ part of the tests (about 10 minutes with 6 workers).
 
 | Figure | Measured | Design as given, at the measured constant | Band over the sweep | Measured inside the band? |
 |---|---|---|---|---|
-| Torque constant fall, to 40 A | 13 % | 3.1 % (2.8 % at its 7 turns) | 0.4 to 14.3 % | **yes, at its edge only** |
-| Ld, star phase | 30 µH (Katz); 23 µH (U8) | 55 µH (50 at its 7 turns) | 45 to 88 µH | **no**, both below it |
-| Lq, star phase | 30 µH (Katz); 23 µH (U8) | 56 µH (50 at its 7 turns) | 47 to 87 µH | **no**, both below it |
+| Torque constant fall, to 40 A | 13 % | 3.1 % (3.2 % at its 13 turns) | 0.4 to 14.3 % | **yes, at its edge only** |
+| Ld, star phase | 30 µH (Katz); 23 µH (U8) | 55 µH (57 at its 13 turns) | 45 to 88 µH | **no**, both below it |
+| Lq, star phase | 30 µH (Katz); 23 µH (U8) | 56 µH (58 at its 13 turns) | 47 to 87 µH | **no**, both below it |
 
 The measured fall lies inside its band, but only at the edge. One case of
 160 passes 12 % (14.3 %): the one with the thinnest magnet (1.0 mm), the
@@ -138,20 +150,20 @@ design file.
 ### Saturation
 
 The motor's torque constant falls 13 % by 40 A, but the model's falls only
-2.8 %. Several unknown inputs were changed one at a time, at 7 turns, to see
-how far each could move the fall:
+3.2 %. Several unknown inputs were changed one at a time, at 13 turns, to
+see how far each could move the fall:
 
 | Change | Torque constant at 5 A | Fall at 40 A |
 |---|---|---|
-| None (the design as given) | 0.0753 N m/A | 2.8 % |
-| Real M270-35A steel in place of the placeholder | 0.0741 N m/A | 3.0 % |
-| Teeth 2.4 mm wide instead of 3.2 | 0.0736 N m/A | 5.0 % |
-| Teeth 2.0 mm wide instead of 3.2 | 0.0706 N m/A | 7.6 % |
-| Stator yoke 1.5 mm instead of 2.5 | 0.0752 N m/A | 3.0 % |
-| Magnet 1.0 mm, rotor yoke 1.75 mm | 0.0698 N m/A | 2.3 % |
-| Magnet 2.0 mm, rotor yoke 0.75 mm | 0.0657 N m/A | 1.4 % |
-| Slot opening 3.0 mm instead of 1.5 | 0.0708 N m/A | 1.3 % |
-| 9 turns, with the magnet weakened to keep about the same torque constant | 0.0773 N m/A | 3.1 % |
+| None (the design as given) | 0.0808 N m/A | 3.2 % |
+| Real M270-35A steel in place of the placeholder, stator and rotor | 0.0795 N m/A | 3.5 % |
+| Teeth 2.4 mm wide instead of 3.2 | 0.0789 N m/A | 5.6 % |
+| Teeth 2.0 mm wide instead of 3.2 | 0.0757 N m/A | 8.8 % |
+| Stator yoke 1.5 mm instead of 2.5 | 0.0806 N m/A | 3.4 % |
+| Magnet 1.0 mm, rotor yoke 1.75 mm | 0.0748 N m/A | 2.6 % |
+| Magnet 2.0 mm, rotor yoke 0.75 mm | 0.0705 N m/A | 1.6 % |
+| Slot opening 3.0 mm instead of 1.5 | 0.0759 N m/A | 1.4 % |
+| 16 turns, as counted on the U8, with the magnet's remanence scaled by 0.80 to keep about the same torque constant | 0.0812 N m/A | 3.4 % |
 
 Narrower teeth move the fall most. A wider slot opening removes most of it:
 much of the model's own fall is leakage flux saturating the tooth tips, not
@@ -176,16 +188,19 @@ which of these it is.
 
 ### Inductance
 
-The model's inductance is 1.7 times Katz's value and 2.2 times the U8's.
+The model's inductance is 1.9 times Katz's value and 2.5 times the U8's.
+It was 1.7 and 2.2 times in the star description used before: the 13 delta
+turns act as 7.5 star turns, not 7, and inductance goes as the square of
+the turns.
 Both measurements come from fast transients: Katz used a current step
 response, and Urs 2022 an LCR meter. At those frequencies eddy currents in
 the magnets and the rotor iron keep some armature flux out of the rotor, and
 a static 2D solution does not include this. The model itself bounds how much
 that can matter. With the rotor yoke and the magnets made perfect flux
 barriers, so that no armature flux enters the rotor at all, Ld falls only
-from 50 to 36 µH, still above both measurements. A rotor yoke of fixed
-permeability 50 or 5, a rough stand-in for a skin layer, gives 52.6 and
-49.0 µH, about what the design gives: the thin yoke is already partly
+from 57 to 34 µH, still above both measurements. A rotor yoke of fixed
+permeability 50 or 5, a rough stand-in for a skin layer, gives 60.5 and
+56.2 µH, about what the design gives: the thin yoke is already partly
 saturated by the magnets. Rotor eddy currents cannot explain the gap.
 
 Most of the inductance is on the stator side: slot, tooth-tip and gap
@@ -193,17 +208,17 @@ leakage, set by estimated dimensions. The slot opening matters most:
 
 | Slot opening | Ld |
 |---|---|
-| 1.5 mm (the design) | 50 µH |
-| 2.0 mm | 45 µH |
-| 3.0 mm | 39 µH |
+| 1.5 mm (the design) | 57 µH |
+| 2.0 mm | 52 µH |
+| 3.0 mm | 45 µH |
 
 A wider opening also brings the cogging towards the measured value (below),
 but it removes most of the model's saturation (above), so it narrows one gap
-while widening the other. Even at 3.0 mm the model is 1.3 to 1.7 times the
+while widening the other. Even at 3.0 mm the model is 1.5 to 1.9 times the
 measurements. Inductance also goes as the square of the turns, and the
-turns were fitted through the placeholder magnet. Taking more turns, nearer
-the U8's counted 16 as a delta, would make the gap larger: 9 turns at a
-3.0 mm opening give 64 µH.
+turns were fitted through the placeholder magnet. Taking the U8's counted
+16 turns would make the gap larger: 16 turns at a 3.0 mm opening give
+68 µH.
 
 ### Cogging
 
@@ -240,11 +255,11 @@ copper alone, with no heat leaving it. Its copper holds 9.3 J/K, 29 % of
 Katz's lumped figure; the rest is the stator iron and insulation that the
 lumped figure includes.
 
-At 15.4 A from 25 °C:
+At 15.4 A of line current from 25 °C:
 
-- the worst phase reaches 100 °C in 8.3 s;
+- the worst phase reaches 100 °C in 7.3 s;
 - the lumped 32 J/K, with no heat leaving it either and the resistance
-  rising the same way, would take 57 s.
+  rising the same way, would take 50 s.
 
 The estimate is on the safe side, as intended. It answers how long a hold
 of a few seconds can last, not a continuous rating.
@@ -258,12 +273,12 @@ solved the same way.
 |---|---|---|
 | Rotor outer diameter | 90 mm | 87 mm |
 | Stack length | 12 mm | 8.2 mm |
-| Turns per coil | 20 | 7 |
-| Torque constant at 5 A | 0.320 N m/A | 0.0753 N m/A |
-| Torque constant per turn and metre of stack | 1.33 | 1.31 |
-| Torque constant fall at 40 A | 28 % | 2.8 % |
-| d-axis inductance | 631 µH | 50 µH |
-| Phase resistance | 0.956 Ω at 100 °C | 0.103 Ω at 25 °C |
+| Turns per coil | 20, star | 13, delta (7.5 as a star) |
+| Torque constant at 5 A of line current | 0.320 N m/A | 0.0808 N m/A |
+| Torque constant per turn and metre of stack, as a star | 1.33 | 1.31 |
+| Torque constant fall at 40 A | 28 % | 3.2 % |
+| d-axis inductance, star phase | 631 µH | 57 µH |
+| Phase resistance, star phase | 0.956 Ω at 100 °C | 0.118 Ω at 25 °C |
 | End factor (end-effect correction) | 0.996 | 0.996 |
 
 The end factor comes out at about 0.995 to 0.996 for every design tried. It
@@ -274,8 +289,8 @@ known.
 
 Per turn and per metre of stack, the two give torque within 2 % of each
 other, so the reference design is of the U8's class. Its larger fall at
-40 A comes from 20 turns against 7: the same current drives almost three
-times the ampere-turns.
+40 A comes from 20 turns against 7.5 star turns: the same current drives
+almost three times the ampere-turns.
 
 ## What this means
 

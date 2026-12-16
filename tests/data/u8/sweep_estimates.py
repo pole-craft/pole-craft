@@ -11,8 +11,10 @@ script or the design file. Each case keeps the rotor's 87 mm outside and the
 gap, shares the space between magnet face and rotor outside between magnet
 and rotor yoke, fits the turns to the measured low-current torque constant
 and reports, at those turns, the fall of the torque constant from 5 to 40 A
-and the d- and q-axis inductance at 10 A. Between two whole turn counts the
-results are interpolated (inductance as turns squared).
+and the d- and q-axis inductance at 10 A. Currents are line currents, as in
+the thesis, and the inductance is that of the equivalent star phase, a third
+of a delta phase's. Between two whole turn counts the results are
+interpolated (inductance as turns squared).
 """
 
 import math
@@ -65,6 +67,7 @@ def evaluate(design) -> dict:
     """Fall and inductance at the turns that give the measured constant."""
     from polecraft.core.materials import load_material
     from polecraft.core.mesh import build_mesh
+    from polecraft.core.winding import phase_winding
     from polecraft.machines import machine_for
     from polecraft.studies.inductance import inductance
     from polecraft.studies.saturation import torque_against_current
@@ -74,16 +77,18 @@ def evaluate(design) -> dict:
     materials = {name: load_material(name) for name in names}
     base = prepared(design)
     mesh = build_mesh(machine_for(base).build_geometry(), size=1.0)
+    # Line current per ampere of phase current: sqrt 3 in delta, 1 in star.
+    k = phase_winding(machine_for(base)).line_current(1.0)
 
     def at(turns):
         machine = machine_for(prepared(design, turns))
-        saturation = torque_against_current(machine, mesh, materials, [5.0, 40.0])
-        axes = inductance(machine, mesh, materials, 10.0)
-        return float(saturation.fall[-1]), float(axes.d), float(axes.q)
+        saturation = torque_against_current(machine, mesh, materials, [5.0 / k, 40.0 / k])
+        axes = inductance(machine, mesh, materials, 10.0 / k)
+        return float(saturation.fall[-1]), float(axes.d) / k**2, float(axes.q) / k**2
 
     turns = base.winding.turns_per_coil
-    constant = float(torque_against_current(machine_for(base), mesh, materials, [5.0]).constant[0])
-    fitted = turns * measured_constant() / constant
+    phase = torque_against_current(machine_for(base), mesh, materials, [5.0 / k]).constant[0]
+    fitted = turns * measured_constant() / (float(phase) / k)
     low = max(1, math.floor(fitted))
     (fall_a, d_a, q_a), (fall_b, d_b, q_b) = at(low), at(low + 1)
     w = fitted - low
