@@ -17,7 +17,7 @@ from matplotlib.tri import Triangulation
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 
 from polecraft.core.geometry import Geometry, Region
-from polecraft.core.mesh import Mesh
+from polecraft.core.mesh import Mesh, validate_triangle_regions
 
 if TYPE_CHECKING:
     from polecraft.core.problem import Problem
@@ -69,6 +69,7 @@ def draw_mesh(mesh: Mesh, geometry: Geometry, title: str = "") -> Figure:
 
     The rotor is drawn where the mesh has it. Axes are in millimetres.
     """
+    validate_triangle_regions(mesh)
     colours = [region_colour(region) for region in geometry.regions] + [BAND_COLOUR]
     if len(colours) != len(mesh.region_names):
         raise ValueError("the mesh was not built from this geometry")
