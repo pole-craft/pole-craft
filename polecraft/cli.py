@@ -171,6 +171,21 @@ def _parser() -> argparse.ArgumentParser:
         help="show the whole machine, not only the slice that repeats",
     )
     animate.add_argument(
+        "--waveforms", action="store_true",
+        help="draw the phase back-EMFs and the torque under each frame (needs --rpm)",
+    )
+    animate.add_argument(
+        "--rpm", type=float, help="rotor speed for the back-EMF of --waveforms, in rpm",
+    )
+    animate.add_argument(
+        "--sweep", choices=("current", "advance"),
+        help="hold the rotor at --start and step the current (from --current) or the advance "
+        "(from --advance) to --to, instead of turning the rotor",
+    )
+    animate.add_argument(
+        "--to", type=float, help="last value of --sweep: amperes peak, or electrical degrees",
+    )
+    animate.add_argument(
         "--size", type=float, default=1.0,
         help="scale of the triangles; 0.5 halves their edges (default: 1)",
     )
@@ -518,16 +533,35 @@ def _animate(arguments: argparse.Namespace) -> int:
         from polecraft.core.mesh import build_mesh, require_gmsh
 
         require_gmsh()
-        from polecraft.studies.animation import animate, check_animation
+        from polecraft.studies.animation import animate, animate_sweep, check_animation
 
     # Checked before any work, so that a mistyped option does not cost a solve.
     for name in ("current", "advance"):
         if not math.isfinite(getattr(arguments, name)):
             raise ValueError(f"{name} must be a finite number, not {getattr(arguments, name)}")
+    if arguments.waveforms and arguments.rpm is None:
+        raise ValueError("--waveforms needs --rpm, the speed for the back-EMF")
+    if arguments.rpm is not None and not arguments.waveforms:
+        raise ValueError("--rpm is only used with --waveforms")
+    if arguments.sweep is not None:
+        if arguments.to is None:
+            raise ValueError("--sweep needs --to, the last current or advance")
+        if not math.isfinite(arguments.to):
+            raise ValueError(f"--to must be a finite number, not {arguments.to}")
+        if arguments.waveforms:
+            raise ValueError("--waveforms is for a turning rotor; --sweep holds the rotor still")
+        if arguments.span is not None:
+            raise ValueError("--span is for a turning rotor; --sweep holds the rotor at --start")
+        if arguments.sweep == "advance" and arguments.current == 0.0:
+            raise ValueError("an advance sweep needs a current (--current)")
+    elif arguments.to is not None:
+        raise ValueError("--to is only used with --sweep")
+    speed = None if arguments.rpm is None else arguments.rpm * math.pi / 30.0
     span = None if arguments.span is None else math.radians(arguments.span)
     output = check_animation(
         arguments.output or Path(f"{arguments.design.stem}_animation.gif"),
         arguments.frames, math.radians(arguments.start), span, arguments.fps, arguments.workers,
+        arguments.waveforms, speed,
     )
 
     with timings.stage("load design"):
@@ -540,17 +574,22 @@ def _animate(arguments: argparse.Namespace) -> int:
         geometry = machine.build_geometry(full=arguments.full)
     with timings.stage("mesh"):
         mesh = build_mesh(geometry, size=arguments.size)
+    shown = "whole machine" if arguments.full else "repeating slice"
+    if arguments.sweep is not None:
+        return _animate_sweep(
+            arguments, design, machine, geometry, mesh, materials, output, timings, shown, animate_sweep
+        )
     result = animate(
         machine, mesh, materials, output,
         current=arguments.current, advance=math.radians(arguments.advance),
         frames=arguments.frames, start=math.radians(arguments.start), span=span,
         outlines=geometry, title=f"{arguments.design.name}, {arguments.current:g} A peak",
         fps=arguments.fps, workers=arguments.workers, solver=arguments.solver,
+        waveforms=arguments.waveforms, speed=speed,
     )
     for name, seconds in result.timings.stages:
         timings.add(name, seconds)
 
-    shown = "whole machine" if arguments.full else "repeating slice"
     first, last = (math.degrees(angle) for angle in (result.angles[0], result.angles[-1]))
     print(f"{arguments.design.name}: {design.slots} slots, {design.poles} poles, {shown}")
     _print_materials(design, materials)
@@ -558,6 +597,48 @@ def _animate(arguments: argparse.Namespace) -> int:
         f"  frames: {result.frames}, rotor from {first:g} to {last:g} degrees, "
         f"{arguments.current:g} A peak"
     )
+    print(f"  colour scale: 0 to {result.largest:.2f} T in every frame")
+    if result.waveforms is not None:
+        print(
+            f"  waveforms: phase back-EMF at {arguments.rpm:g} rpm and torque, "
+            f"{result.waveforms.points} points a cycle"
+        )
+    print(f"  animation: {result.path}")
+    print(timings.report())
+    return 0
+
+
+def _animate_sweep(
+    arguments: argparse.Namespace, design: Design, machine: Any, geometry: Any, mesh: Any,
+    materials: dict[str, Any], output: Path, timings: Timings, shown: str, animate_sweep: Any,
+) -> int:
+    """The rotor held still while the current or the advance is stepped."""
+    import numpy as np
+
+    if arguments.sweep == "current":
+        currents = np.linspace(arguments.current, arguments.to, arguments.frames)
+        advances = math.radians(arguments.advance)
+        swept = (
+            f"current from {arguments.current:g} to {arguments.to:g} A peak in {arguments.frames} frames, "
+            f"advance {arguments.advance:g} degrees"
+        )
+    else:
+        currents = arguments.current
+        advances = np.radians(np.linspace(arguments.advance, arguments.to, arguments.frames))
+        swept = (
+            f"advance from {arguments.advance:g} to {arguments.to:g} degrees in {arguments.frames} frames, "
+            f"{arguments.current:g} A peak"
+        )
+    result = animate_sweep(
+        machine, mesh, materials, output, currents, advances,
+        rotor_angle=math.radians(arguments.start), outlines=geometry, title=arguments.design.name,
+        fps=arguments.fps, workers=arguments.workers, solver=arguments.solver,
+    )
+    for name, seconds in result.timings.stages:
+        timings.add(name, seconds)
+    print(f"{arguments.design.name}: {design.slots} slots, {design.poles} poles, {shown}")
+    _print_materials(design, materials)
+    print(f"  {swept}, rotor held at {arguments.start:g} degrees")
     print(f"  colour scale: 0 to {result.largest:.2f} T in every frame")
     print(f"  animation: {result.path}")
     print(timings.report())

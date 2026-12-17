@@ -92,7 +92,36 @@ To watch the field as the rotor turns:
 polecraft animate qdd_outer_36s42p.yaml --current 10
 ```
 
-This solves the field at 24 rotor angles over one electrical cycle, with the phase currents following the rotor, and writes `qdd_outer_36s42p_animation.gif`. Every frame has the same colour scale and view, and the outlines of the rotor's parts turn with it. `--frames`, `--start` and `--span` (degrees) choose the angles, `--full` shows the whole machine, `--workers 4` draws four frames at a time, and `-o name.mp4` writes an MP4 instead, which needs [ffmpeg](https://ffmpeg.org) on the path. Materials are found as for `polecraft report`. From Python, `polecraft.studies.animation.animate` does the same.
+This solves the field at 24 rotor angles over one electrical cycle, with the phase currents following the rotor, and writes `qdd_outer_36s42p_animation.gif`. Every frame has the same colour scale and view, and the outlines of the rotor's parts turn with it. `--frames`, `--start` and `--span` (degrees) choose the angles, `--full` shows the whole machine, and `--workers 4` draws four frames at a time. Materials are found as for `polecraft report`. From Python, `polecraft.studies.animation.animate` does the same.
+
+To see what the field does at the motor's terminals, add `--waveforms` with a speed:
+
+```
+polecraft animate qdd_outer_12s10p.yaml --current 10 --full --frames 18 --waveforms --rpm 1000 --workers 4
+```
+
+Each frame then has a strip below it with the back-EMF of the three phases at that speed and the torque, against rotor angle, with a marker at the frame's angle. The curves come from the back-EMF and torque studies over one electrical cycle, solved on top of the frames (here about 290 more solves, under a minute on a laptop); with no current the torque shown is the cogging torque. The strip is drawn only when `--waveforms` is given.
+
+![The field of the 12-slot, 10-pole example motor over one electrical cycle at 10 A, with its three phase back-EMFs at 1000 rpm and its torque below](https://raw.githubusercontent.com/pole-craft/pole-craft/main/docs/images/animation_12s10p.gif)
+
+The picture above was made by that command with the library's M270-35A steel and a placeholder magnet, and drawn smaller. With `--current 0` the torque in the strip is the cogging torque.
+
+To hold the rotor still and step the current or its advance instead:
+
+```
+polecraft animate qdd_outer_12s10p.yaml --full --sweep current --to 60 --frames 16
+polecraft animate qdd_outer_12s10p.yaml --full --current 10 --sweep advance --to 90 --frames 16
+```
+
+The first steps the current from `--current` (0) to 60 A peak and shows the steel saturating: the strip has the torque, the torque per ampere falling as the current rises, and the flux linked by each phase. The second steps the advance from `--advance` (0) to 90 electrical degrees at 10 A, where the current weakens the magnets' field and the torque falls to nearly nothing. The rotor is held at `--start` (0 degrees). Each frame is one solve, so these take seconds.
+
+To get a video instead of a GIF, name the file with `.mp4`:
+
+```
+polecraft animate qdd_outer_36s42p.yaml --current 10 -o rotor.mp4
+```
+
+An MP4 (H.264) plays in any video player. It needs the [ffmpeg](https://ffmpeg.org) program on the path, which is not installed with Pole-Craft: get it from ffmpeg.org or from your system's package manager (`brew install ffmpeg`, `sudo apt-get install ffmpeg`). Without it, `-o name.mp4` is refused before any solving, with a message that says so; a GIF needs nothing extra. The MP4 writer has so far been tested only with a stand-in for ffmpeg, so if ffmpeg reports an error it is passed on in the message: please report it.
 
 The design files are plain YAML, with lengths in millimetres. The dimensions in the examples are placeholders typical of each motor size, not measured or optimised designs. The design-file format may change between 0.0.x versions.
 

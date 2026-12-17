@@ -699,10 +699,58 @@ def test_animate_command_checks_its_options_before_any_work(
         (["--span", "-10"], "span must be an angle above zero"),
         (["--current", "nan"], "current must be a finite number"),
         (["--workers", "0"], "workers must be a whole number"),
+        (["--waveforms"], "--waveforms needs --rpm"),
+        (["--rpm", "600"], "--rpm is only used with --waveforms"),
+        (["--waveforms", "--rpm", "0"], "speed must be a finite number of rad/s other than 0"),
+        (["--sweep", "current"], "--sweep needs --to"),
+        (["--to", "40"], "--to is only used with --sweep"),
+        (["--sweep", "current", "--to", "40", "--waveforms", "--rpm", "600"], "--waveforms is for a turning rotor"),
+        (["--sweep", "current", "--to", "40", "--span", "30"], "--span is for a turning rotor"),
+        (["--sweep", "advance", "--to", "90"], "an advance sweep needs a current"),
+        (["--sweep", "current", "--to", "nan"], "--to must be a finite number"),
     ]:
         assert main(["animate", str(design), *arguments]) == 1
         assert message in capsys.readouterr().err
     assert sorted(path.name for path in tmp_path.iterdir()) == ["motor.yaml"]
+
+
+def test_animate_command_draws_waveforms_under_the_field(
+    needs_gmsh: None, tmp_path: Path, capsys: pytest.CaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import polecraft.studies.animation as animation
+
+    from PIL import Image
+
+    monkeypatch.setattr(animation, "WAVEFORM_POINTS", 16)  # fewer solves than the default
+    design = design_with_report(tmp_path, None)
+    plain, strip = tmp_path / "plain.gif", tmp_path / "strip.gif"
+    assert main(["animate", str(design), "--frames", "2", "-o", str(plain)]) == 0
+    assert main([
+        "animate", str(design), "--current", "5", "--frames", "2", "--waveforms", "--rpm", "600",
+        "-o", str(strip),
+    ]) == 0
+    out = capsys.readouterr().out
+    assert "waveforms: phase back-EMF at 600 rpm and torque, 16 points a cycle" in out
+    with Image.open(plain) as small, Image.open(strip) as tall:
+        assert tall.width == small.width and tall.height > small.height
+
+
+def test_animate_command_sweeps_the_current_or_the_advance(
+    needs_gmsh: None, tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    design = design_with_report(tmp_path, None)
+    ramp, advance = tmp_path / "ramp.gif", tmp_path / "advance.gif"
+    assert main(["animate", str(design), "--sweep", "current", "--to", "30", "--frames", "4", "-o", str(ramp)]) == 0
+    out = capsys.readouterr().out
+    assert "current from 0 to 30 A peak in 4 frames, advance 0 degrees, rotor held at 0 degrees" in out
+    assert f"animation: {ramp}" in out and gif_frame_count(ramp) == 4
+    assert main([
+        "animate", str(design), "--current", "10", "--sweep", "advance", "--to", "90", "--frames", "3",
+        "--start", "6", "-o", str(advance),
+    ]) == 0
+    out = capsys.readouterr().out
+    assert "advance from 0 to 90 degrees in 3 frames, 10 A peak, rotor held at 6 degrees" in out
+    assert gif_frame_count(advance) == 3
 
 
 # Failures

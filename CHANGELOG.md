@@ -5,6 +5,18 @@ numbers follow [semantic versioning](https://semver.org); while the version
 is 0.0.x the design-file format and the Python interface may change between
 releases.
 
+## [Unreleased]
+
+### Added
+
+- `polecraft animate --waveforms --rpm N` (and `animate(..., waveforms=True, speed=...)`) draws a strip under each frame with the three phase back-EMFs at that speed and the torque against rotor angle, marked at the frame's angle. The curves come from the back-EMF and loaded-torque studies over one electrical cycle, sampled at whole node spacings of the air-gap band (up to 144 a cycle), and repeat over the frames' span; with no current the torque is the cogging torque. Without the option no strip is drawn and no extra solves are made.
+- `polecraft animate --sweep current --to A` and `--sweep advance --to DEGREES` (and `animate_sweep`) hold the rotor at `--start` and step the current or its advance instead of turning the rotor: a current ramp shows the steel saturating, with the torque per ampere falling, and an advance sweep the magnets' field being weakened. The strip shows the torque at that rotor angle and the flux linked by each phase against the value swept.
+- With no current, the waveform strip warns (`CoarseMeshWarning`) when the mesh has fewer than 10 node spacings around the air gap in a cogging period, as the cogging study does.
+
+### Changed
+
+- GIF frames take their 256 colours by maximum coverage instead of median cut, so thin curves keep their colours; in a frame of the example motor the field's colours moved by at most 12 of 255 (25 before).
+
 ## [0.0.6] - 2026-12-16
 
 The release for exploring many designs. A sweep evaluates every combination

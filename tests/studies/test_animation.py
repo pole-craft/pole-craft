@@ -14,7 +14,7 @@ from polecraft.core.problem import build_problem
 from polecraft.core.solver import solve
 from polecraft.plot import draw_field
 from polecraft.studies import animation as animation_module
-from polecraft.studies.animation import Animation, animate
+from polecraft.studies.animation import Animation, SweepAnimation, animate, animate_sweep
 
 Image = pytest.importorskip("PIL.Image")
 
@@ -135,6 +135,263 @@ def test_the_view_holds_every_frame(loaded: Animation, motor: dict) -> None:
 def test_frames_drawn_in_worker_processes_are_the_same(loaded: Animation, motor: dict, tmp_path: Path) -> None:
     parallel = run(motor, tmp_path / "a.gif", current=10.0, workers=2)
     assert parallel.path.read_bytes() == loaded.path.read_bytes()
+
+
+# Waveform strip
+
+STRIP_POINTS = 48  # a third of the band's 144 node spacings a cycle: whole spacings, quick
+
+
+@pytest.fixture(scope="module")
+def strip(motor: dict, tmp_path_factory: pytest.TempPathFactory) -> Animation:
+    return run(
+        motor, tmp_path_factory.mktemp("strip") / "strip.gif",
+        current=10.0, waveforms=True, speed=100.0, waveform_points=STRIP_POINTS,
+    )
+
+
+def at_grid(curve_angles: np.ndarray, curve: np.ndarray, angles: np.ndarray) -> np.ndarray:
+    """The curve's values at angles it was sampled at."""
+    index = [int(np.argmin(np.abs(curve_angles - angle))) for angle in angles]
+    assert np.allclose(curve_angles[index], angles, atol=1e-12)
+    return curve[index]
+
+
+def test_without_waveforms_there_is_no_strip(loaded: Animation) -> None:
+    assert loaded.waveforms is None
+
+
+def test_a_frame_with_waveforms_is_the_still_picture_over_the_strip(strip: Animation, motor: dict) -> None:
+    frame = gif_frames(strip.path)[1]
+    picture = still(motor, strip, 1, current=10.0)
+    height, width = picture.shape[:2]
+    assert frame.shape[1] == width and frame.shape[0] > height * 1.2
+    assert np.abs(frame[:height] - picture).mean() < 3.0  # 256 colours, as above
+    assert frame[height:].std() > 10.0  # the strip is drawn, not left blank
+
+
+def test_the_strip_keeps_its_colours_in_a_gif(strip: Animation, motor: dict) -> None:
+    from matplotlib.colors import to_rgb
+
+    frame = gif_frames(strip.path)[1]
+    below = frame[still(motor, strip, 1, current=10.0).shape[0]:].reshape(-1, 3)
+    for colour in (*animation_module.PHASE_COLOURS, "tab:red"):
+        target = 255 * np.array(to_rgb(colour))
+        assert np.abs(below - target).max(axis=1).min() < 15, colour
+
+
+def test_the_curves_are_the_back_emf_and_torque_studies(strip: Animation, motor: dict) -> None:
+    from polecraft.studies.back_emf import back_emf
+    from polecraft.studies.loaded_torque import loaded_torque
+
+    shown = strip.waveforms
+    emf = back_emf(motor["machine"], motor["mesh"], MATERIALS, 100.0, points=STRIP_POINTS)
+    loaded = loaded_torque(motor["machine"], motor["mesh"], MATERIALS, 10.0, points=STRIP_POINTS)
+    assert shown.speed == 100.0 and shown.current == 10.0
+    for phase, values in emf.emf.items():
+        assert np.allclose(at_grid(shown.angles, shown.emf[phase], emf.angles), values, rtol=1e-9, atol=1e-12)
+    assert np.allclose(at_grid(shown.angles, shown.torque, loaded.angles), loaded.torque, rtol=1e-9)
+    # The four frames fall on every twelfth sample of the cycle.
+    for phase, values in emf.emf.items():
+        assert np.allclose(shown.frame_emf[phase], values[:: STRIP_POINTS // 4], rtol=1e-9, atol=1e-12)
+
+
+def test_the_marker_torque_is_the_frames_own_solve(strip: Animation) -> None:
+    from polecraft.core.post import torque
+
+    shown = strip.waveforms
+    assert np.array_equal(shown.frame_torque, [torque(step.problem, step.solution) for step in strip.run.steps])
+    # The same field solved in the study, from another start: the marker sits on the curve.
+    on_curve = at_grid(shown.angles, shown.torque, strip.angles)
+    assert np.allclose(shown.frame_torque, on_curve, rtol=1e-3)
+
+
+def test_the_strip_covers_the_span_and_the_emf_goes_with_speed(motor: dict, tmp_path: Path) -> None:
+    cycle = 2 * math.pi / (motor["machine"].design.poles // 2)
+    options = dict(frames=2, start=math.radians(10), span=2 * cycle, waveforms=True, waveform_points=8)
+    slow = run(motor, tmp_path / "slow.gif", speed=100.0, **options).waveforms
+    fast = run(motor, tmp_path / "fast.gif", speed=200.0, **options).waveforms
+    assert slow.angles[0] == pytest.approx(math.radians(10)) and slow.angles[-1] == pytest.approx(math.radians(10) + 2 * cycle)
+    # One cycle repeated: the curve a cycle on is the same.
+    later = np.interp(slow.angles[:5] + cycle, slow.angles, slow.emf["A"])
+    assert np.allclose(later, slow.emf["A"][:5], atol=1e-9)
+    for phase in slow.emf:
+        assert np.allclose(fast.emf[phase], 2 * slow.emf[phase])
+        assert np.allclose(fast.frame_emf[phase], 2 * slow.frame_emf[phase])
+
+
+def test_with_no_current_the_torque_is_the_cogging_of_the_no_load_solves(motor: dict, tmp_path: Path) -> None:
+    from polecraft.studies.cogging import cogging_period, cogging_torque
+
+    shown = run(
+        motor, tmp_path / "a.gif", frames=2, waveforms=True, speed=100.0, waveform_points=STRIP_POINTS
+    ).waveforms
+    assert shown.current == 0.0
+    design = motor["machine"].design
+    period = cogging_period(design.slots, design.poles)
+    step = shown.angles[1] - shown.angles[0]
+    cogging = cogging_torque(motor["machine"], motor["mesh"], MATERIALS, points=round(period / step))
+    # The same angles solved from another start: equal to the solver's tolerance.
+    assert np.allclose(at_grid(shown.angles, shown.torque, cogging.angles), cogging.torque, rtol=1e-3, atol=1e-6)
+
+
+def test_frames_with_waveforms_drawn_in_worker_processes_are_the_same(strip: Animation, motor: dict, tmp_path: Path) -> None:
+    parallel = run(
+        motor, tmp_path / "a.gif", current=10.0, waveforms=True, speed=100.0,
+        waveform_points=STRIP_POINTS, workers=2,
+    )
+    assert parallel.path.read_bytes() == strip.path.read_bytes()
+
+
+@pytest.mark.parametrize(
+    ("spacings", "points"),
+    [(144.0, 144), (288.0, 144), (48.0, 48), (150.0, 75), (147.0, 49), (7.0, 7), (100.5, 48)],
+)
+def test_the_strip_samples_whole_band_spacings_up_to_a_limit(spacings: float, points: int) -> None:
+    assert animation_module.waveform_points(spacings) == points
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ({"waveforms": True}, "waveforms need a speed"),
+        ({"speed": 100.0}, "speed is only used with waveforms"),
+        ({"waveforms": True, "speed": 0.0}, "speed must be a finite number of rad/s other than 0"),
+        ({"waveforms": True, "speed": math.nan}, "speed must be a finite number of rad/s other than 0"),
+        ({"waveforms": True, "speed": 100.0, "waveform_points": 3}, "waveform_points must be a whole number of at least 4"),
+    ],
+)
+def test_bad_waveform_options_are_refused_before_any_work(
+    motor: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options: dict, message: str
+) -> None:
+    monkeypatch.setattr(animation_module, "solve_angles", lambda *a, **k: pytest.fail("solved"))
+    with pytest.raises(ValueError, match=message):
+        run(motor, tmp_path / "a.gif", **options)
+
+
+def test_a_coarse_band_warns_that_the_cogging_strip_is_mostly_noise(
+    motor: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import warnings
+
+    from polecraft.studies.cogging import CoarseMeshWarning
+
+    # The default mesh has 12 band spacings a cogging period; ask for more than that.
+    monkeypatch.setattr(animation_module, "FEW_SPACINGS", 20)
+    options = dict(frames=1, waveforms=True, speed=100.0, waveform_points=8)
+    with pytest.warns(CoarseMeshWarning, match="cogging"):
+        run(motor, tmp_path / "a.gif", **options)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", CoarseMeshWarning)
+        run(motor, tmp_path / "b.gif", current=10.0, **options)  # loaded: not the cogging torque
+
+
+# Current and advance sweeps at a fixed rotor angle
+
+
+def sweep(motor: dict, path: Path, **options) -> SweepAnimation:
+    return animate_sweep(
+        motor["machine"], motor["mesh"], MATERIALS, path, outlines=motor["geometry"], **options
+    )
+
+
+@pytest.fixture(scope="module")
+def ramp(motor: dict, tmp_path_factory: pytest.TempPathFactory) -> SweepAnimation:
+    return sweep(motor, tmp_path_factory.mktemp("ramp") / "ramp.gif", currents=[0.0, 10.0, 20.0, 40.0])
+
+
+def fresh(motor: dict, angle: float, current: float, advance: float):
+    turned = rotate(motor["mesh"], angle)
+    problem = build_problem(motor["machine"], turned, MATERIALS, current, advance)
+    return turned, problem, solve(problem)
+
+
+def test_a_current_ramp_has_a_frame_for_each_current(ramp: SweepAnimation) -> None:
+    assert ramp.path.read_bytes().startswith(b"GIF89a")
+    assert len(gif_frames(ramp.path)) == ramp.frames == 4
+    assert ramp.varied == "current"
+    assert np.array_equal(ramp.currents, [0.0, 10.0, 20.0, 40.0]) and np.array_equal(ramp.advances, np.zeros(4))
+    assert ramp.titles[2] == "20 A peak, advance 0 degrees, rotor at 0.0 degrees"
+
+
+def test_the_sweep_values_are_those_of_fresh_solves(ramp: SweepAnimation, motor: dict) -> None:
+    from polecraft.core.post import flux_linkage, torque
+
+    for k in (1, 3):
+        _, problem, solution = fresh(motor, 0.0, float(ramp.currents[k]), 0.0)
+        assert ramp.torque[k] == pytest.approx(torque(problem, solution), rel=1e-6)
+        for phase, linked in flux_linkage(problem, solution).items():
+            assert ramp.linkage[phase][k] == pytest.approx(linked, rel=1e-6, abs=1e-12)
+
+
+def test_a_sweep_frame_is_the_still_picture_over_its_strip(ramp: SweepAnimation, motor: dict) -> None:
+    turned, problem, solution = fresh(motor, 0.0, 20.0, 0.0)
+    figure = draw_field(
+        problem, solution, title=ramp.titles[2], largest=ramp.largest, outlines=motor["geometry"],
+        rotor_turn=turned.rotor_turn, extent=ramp.extent,
+    )
+    buffer = io.BytesIO()
+    figure.savefig(buffer, format="png", dpi=ramp.dpi)
+    picture = np.asarray(Image.open(buffer).convert("RGB"), dtype=float)
+    frame = gif_frames(ramp.path)[2]
+    height = picture.shape[0]
+    assert frame.shape[1] == picture.shape[1] and frame.shape[0] > height * 1.2
+    assert np.abs(frame[:height] - picture).mean() < 3.0
+    assert frame[height:].std() > 10.0
+
+
+def test_the_ramp_shows_the_steel_saturating(ramp: SweepAnimation) -> None:
+    # Placeholder steel, so a property only: torque per ampere falls as the current rises.
+    per_ampere = ramp.torque[1:] / ramp.currents[1:]
+    assert np.all(np.diff(per_ampere) < 0)
+    assert abs(ramp.torque[0]) < 0.05 * ramp.torque[1]  # no current: only the cogging torque
+
+
+def test_an_advance_sweep_falls_to_little_torque_at_90_degrees(motor: dict, tmp_path: Path) -> None:
+    result = sweep(motor, tmp_path / "a.gif", currents=10.0, advances=np.radians([0.0, 45.0, 90.0]))
+    assert result.varied == "advance" and np.array_equal(result.currents, [10.0] * 3)
+    assert result.titles[1] == "10 A peak, advance 45 degrees, rotor at 0.0 degrees"
+    # A surface-magnet motor makes its torque with current on the q axis; at 90 degrees it is on d.
+    assert result.torque[0] > result.torque[1] > abs(result.torque[2])
+    assert abs(result.torque[2]) < 0.05 * result.torque[0]
+
+
+def test_the_rotor_is_held_at_the_angle_given(motor: dict, tmp_path: Path) -> None:
+    from polecraft.core.post import torque
+
+    angle = math.radians(6.0)
+    result = sweep(motor, tmp_path / "a.gif", currents=[5.0, 15.0], rotor_angle=angle)
+    _, problem, solution = fresh(motor, angle, 15.0, 0.0)
+    assert result.rotor_angle == angle
+    assert result.torque[1] == pytest.approx(torque(problem, solution), rel=1e-6)
+    assert result.titles[0].endswith("rotor at 6.0 degrees")
+
+
+def test_sweep_frames_drawn_in_worker_processes_are_the_same(ramp: SweepAnimation, motor: dict, tmp_path: Path) -> None:
+    parallel = sweep(motor, tmp_path / "a.gif", currents=[0.0, 10.0, 20.0, 40.0], workers=2)
+    assert parallel.path.read_bytes() == ramp.path.read_bytes()
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ({"currents": [5.0, 10.0], "advances": [0.0, 0.5]}, "vary the current or the advance, not both"),
+        ({"currents": [5.0, 10.0], "advances": [0.0, 0.1, 0.2]}, "the same number of values"),
+        ({"currents": []}, "at least one"),
+        ({"currents": [5.0, math.nan]}, "currents must be finite"),
+        ({"currents": 10.0, "advances": [0.0, math.inf]}, "advances must be finite"),
+        ({"currents": [5.0], "rotor_angle": math.nan}, "rotor_angle must be a finite angle"),
+        ({"currents": [5.0], "fps": 0}, "fps must be a number of frames a second above zero"),
+        ({"currents": [5.0], "workers": 0}, "workers must be a whole number"),
+    ],
+)
+def test_bad_sweep_options_are_refused_before_any_work(
+    motor: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options: dict, message: str
+) -> None:
+    monkeypatch.setattr(animation_module, "solve", lambda *a, **k: pytest.fail("solved"))
+    with pytest.raises(ValueError, match=message):
+        sweep(motor, tmp_path / "a.gif", **options)
+    assert list(tmp_path.iterdir()) == []
 
 
 # MP4
