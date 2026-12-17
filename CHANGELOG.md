@@ -5,7 +5,18 @@ numbers follow [semantic versioning](https://semver.org); while the version
 is 0.0.x the design-file format and the Python interface may change between
 releases.
 
-## [Unreleased]
+## [0.0.6] - 2026-12-16
+
+The release for exploring many designs. A sweep evaluates every combination
+of design-file values, in several processes at once if asked, with failed
+cases recorded and a store file to resume from; its results feed a trade-off
+set, comparison tables and a picture. The flux map runs in several processes
+too. Design reports (Markdown or PDF) come from `polecraft report`, and the
+field as the rotor turns from `polecraft animate`. There is an optional GPU
+path for batches of linear systems; no study uses it. The design's magnet
+temperature and stacking factors now reach every solve, so the results of
+every study move from 0.0.5 (see Changed). There is still no real magnet
+grade, so the numbers show how the tool behaves, not how a motor performs.
 
 ### Added
 
@@ -33,6 +44,7 @@ releases.
 - `CurrentLimitWarning` in `polecraft.studies.torque_speed` (see Changed).
 - `tests/data/u8/sweep_estimates.py`, a manual script that sweeps the U8-class design's estimated dimensions and steel (see Changed).
 - Scripts that call `run_sweep` or `flux_map` with more than one worker must make that call inside an `if __name__ == "__main__":` block, because the worker processes are started fresh and import the script. The docstrings and README now say so, and a run where no worker can start stops with one error that names this likely cause, instead of storing every case as failed.
+- Examples `examples/sweep_a_design.py` (a 3 by 3 sweep of magnet thickness and turns of the 12-slot, 10-pole motor in several processes, with the timing report, a comparison table, a trade-off picture and a PDF report of the best case that the design checks accept) and `examples/animate_the_rotor.py` (12 frames of the field over an electrical cycle, as a GIF).
 
 ### Changed
 
@@ -50,7 +62,7 @@ releases.
 
 ### Fixed
 
-- `build_problem` and `draw_mesh` refuse a mesh whose `triangle_region` has a label outside the mesh's regions, is not integer, or does not have one label per triangle, and name the bad labels. Before, a label past the air gap was taken as air and left out of the band that torque is taken in, so the torque was about 1 % off.
+- `build_problem` and `draw_mesh` refuse a mesh whose `triangle_region` has a label outside the mesh's regions, is not integer, or does not have one label per triangle, and name the bad labels. Before, a label past the air gap was taken as air and left out of the band that torque is taken in, without an error.
 - `flux_map(..., workers=N)`: the worker processes start together instead of one after another. The map's settings reach them through a temporary file, not as each process's start-up arguments.
 - `run_sweep(..., workers=N)`: a case that crashes its worker process no longer fails every unfinished case. The cases lost with the pool are run again, each in a process of its own, so only the crashing case fails. With more than one worker, a case never runs in the calling process.
 - `run_sweep`: NumPy numbers in the value lists (`np.arange`, `np.int32`, `np.float32`) work, with the store and resuming; they failed with a TypeError before.
@@ -63,6 +75,52 @@ releases.
 ### Removed
 
 - The `stacking_factor` argument of `core_loss`, `core_loss_of_run`, `operating_point` and `flux_map`: the factors come from the design file.
+
+### Known limits
+
+- No real magnet grade. The studies solve with whatever materials they are
+  given; `polecraft solve` uses a formula steel and a stand-in magnet, and
+  `polecraft report` and `polecraft animate` use the library's grades where
+  it has them and a placeholder for the rest. Do not use the results to judge
+  a motor.
+- Compared with a published U8-class motor (`docs/u8_comparison.md`), with its
+  turns fitted to the measured torque constant, the model understates how far
+  the torque constant falls at peak current (3 % against 13 %) and gives 1.9
+  to 2.5 times the measured inductance. Neither gap is explained, and neither
+  was tuned away; over a sweep of the estimated dimensions and the steel the
+  measured fall is reached at one corner only, and the inductance never comes
+  down to the measurements. The motor's dimensions, steel and magnet are
+  estimates.
+- The end-effect factor is about 0.995 for every design tried, which is
+  optimistic for short wide motors; the 3D check is still to come.
+- Core loss: for most runs with M270-35A between 100 and 400 Hz, part of the
+  loss is in steel driven above the flux density the loss data reach, and that
+  part comes from the loss formula (`BeyondFitWarning`; the maps carry the
+  share). The rotor's hysteresis loss is a lower bound: one loop per
+  electrical cycle, where the rotor's field at no load ripples more often.
+- The cogging torque of the 36-slot, 42-pole motors does not settle with the
+  mesh, so it is an order of magnitude only.
+- A delta winding is solved with pure sinusoidal phase currents: the
+  third-harmonic current that circulates in a closed delta is left out.
+- The GPU path: no study uses it, and a single solve is slower on a GPU than
+  on the processor. A matrix that is not symmetric runs the whole GPU
+  iteration count before the processor takes over (the field solver's
+  matrices are symmetric, so it is not affected), `Solution.device` says
+  "gpu" even when every system fell back, and a count of more than 2^31
+  entries in a matrix is not checked for. The speed-up of parallel sweeps
+  and maps stops at about the number of physical cores (4.6 times with 8
+  workers on the 8-core benchmark machine).
+- A sweep store is matched by its swept paths and base design only: delete or
+  rename it when the evaluation, the materials or the Pole-Craft version
+  change. Nothing holds a sweep case to one core.
+- An animation saved as an MP4 needs the ffmpeg program, which is not
+  installed with Pole-Craft; the MP4 writer has only been tested with a
+  stand-in for ffmpeg. GIF files, written with Pillow, are tested.
+- The limits of 0.0.5 still hold where this list does not replace them: the
+  studies without a command are run from Python, the model is 2D,
+  outer-rotor surface-magnet motors only, there is no thermal simulation,
+  the efficiency map counts copper and core loss only, copper loss uses the
+  DC resistance, and solving needs the optional Gmsh package.
 
 ## [0.0.5] - 2026-11-26
 
@@ -660,6 +718,7 @@ does not report torque, back-EMF or losses.
 - Meshing cannot be interrupted part-way; Ctrl-C takes effect when the mesher
   returns.
 
+[0.0.6]: https://github.com/pole-craft/pole-craft/releases/tag/v0.0.6
 [0.0.5]: https://github.com/pole-craft/pole-craft/releases/tag/v0.0.5
 [0.0.4]: https://github.com/pole-craft/pole-craft/releases/tag/v0.0.4
 [0.0.3]: https://github.com/pole-craft/pole-craft/releases/tag/v0.0.3

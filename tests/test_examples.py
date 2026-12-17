@@ -11,6 +11,7 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 # Every example, and whether it needs Gmsh.
 EXAMPLES = {
+    "animate_the_rotor.py": True,
     "choose_a_solver.py": True,
     "core_with_an_air_gap.py": False,
     "inductance_of_a_coil.py": False,
@@ -21,6 +22,7 @@ EXAMPLES = {
     "picture_of_the_field.py": True,
     "slice_against_whole_machine.py": True,
     "solve_a_motor.py": True,
+    "sweep_a_design.py": True,
     "torque_against_current.py": True,
     "torque_speed_and_efficiency.py": True,
     "winding_layouts.py": False,
@@ -455,6 +457,94 @@ def test_picture_of_the_field_example(needs_gmsh: None, repo_root: Path, tmp_pat
     data = picture.read_bytes()
     assert data.startswith(PNG_SIGNATURE) and len(data) > 50_000
     assert [path.name for path in tmp_path.iterdir()] == [picture.name]
+
+
+def test_sweep_a_design_example(needs_gmsh: None, repo_root: Path, tmp_path: Path, pdf_reader) -> None:
+    done = run_example(repo_root, "sweep_a_design.py", tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert done.stderr == ""
+    out = done.stdout
+    lines = out.splitlines()
+    assert "9 cases, 9 ok, 0 failed" in next(line for line in lines if line.startswith("Sweep over"))
+    assert any(line.strip().startswith("wall time") and "worker" in line for line in lines)
+
+    # The table: one row for each combination, sorted by torque per root watt.
+    start = next(i for i, line in enumerate(lines) if line.startswith("| geometry.magnet.thickness_mm"))
+    rows = []
+    for line in lines[start + 2:]:
+        if not line.startswith("|"):
+            break
+        rows.append([cell.strip() for cell in line.strip("|").split("|")])
+    assert len(rows) == 9
+    values = [[float(cell) for cell in row[:5]] for row in rows]
+    flags = [row[5] == "yes" for row in rows]
+    assert {(row[0], row[1]) for row in values} == {
+        (thickness, turns) for thickness in (1.5, 2.0, 2.5) for turns in (14.0, 20.0, 26.0)
+    }
+    per_root_watt = [row[4] for row in values]
+    assert per_root_watt == sorted(per_root_watt, reverse=True)
+    for _, _, torque, loss, ratio in values:
+        assert ratio == pytest.approx(torque / loss**0.5, rel=2e-3)
+    # More turns, more torque and more copper loss, at each magnet thickness.
+    for thickness in (1.5, 2.0, 2.5):
+        by_turns = sorted(row for row in values if row[0] == thickness)
+        assert [row[2] for row in by_turns] == sorted(row[2] for row in by_turns)
+        assert [row[3] for row in by_turns] == sorted(row[3] for row in by_turns)
+    # A flagged case is beaten by none; an unflagged one by some case.
+    for row, flagged in zip(values, flags):
+        beaten = any(
+            other[2] >= row[2] and other[3] <= row[3] and (other[2] > row[2] or other[3] < row[3])
+            for other in values
+        )
+        assert beaten is not flagged
+    assert f"{sum(flags)} of 9 cases are not beaten" in out
+
+    # Too full a slot is warned about, only at the most turns, and the case still ran.
+    warned = [line for line in lines if line.startswith("warning for ")]
+    assert warned and all("'winding.turns_per_coil': 26" in line for line in warned)
+    assert all("copper fill factor" in line for line in warned)
+
+    best = next(line for line in lines if line.startswith("best case:"))
+    thickness, turns = re.search(r"': ([\d.]+), '.*?': (\d+)\}", best).groups()
+    chosen = next(i for i, row in enumerate(values) if row[:2] == [float(thickness), float(turns)])
+    assert flags[chosen] and float(turns) != 26.0
+
+    written = sorted(path.name for path in tmp_path.iterdir())
+    assert written == ["sweep_12s10p_report.pdf", "sweep_12s10p_table.md", "sweep_12s10p_trade_off.png"]
+    table = (tmp_path / "sweep_12s10p_table.md").read_text(encoding="utf-8")
+    assert table in out
+    assert (tmp_path / "sweep_12s10p_trade_off.png").read_bytes().startswith(PNG_SIGNATURE)
+    pages, text = pdf_reader(tmp_path / "sweep_12s10p_report.pdf")
+    assert pages == 2  # the report, then the picture
+    for expected in (
+        "Best case of the 12s10p sweep",
+        "generic_NdFeB_placeholder, a placeholder in the material library, not real data",
+        "N m per sqrt(W)",
+        "sweep_12s10p_trade_off",
+    ):
+        assert expected in text, expected
+
+
+def test_animate_the_rotor_example(needs_gmsh: None, repo_root: Path, tmp_path: Path) -> None:
+    from PIL import Image
+
+    done = run_example(repo_root, "animate_the_rotor.py", tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert done.stderr == ""
+    lines = done.stdout.splitlines()
+    # 12 frames over one electrical cycle: 72 degrees, the last a step short of the end.
+    assert lines[0] == "12 frames, rotor from 0.0 to 66.0 degrees, with placeholder steel and magnet"
+    assert lines[1].startswith("colour scale: 0 to ") and 1.5 < numbers(lines[1])[1] < 3.0
+    assert lines[2] == "animation: qdd_outer_12s10p_rotor.gif"
+    report = "\n".join(lines[3:])
+    assert "draw frames" in report and "linear solve" in report
+
+    picture = tmp_path / "qdd_outer_12s10p_rotor.gif"
+    assert [path.name for path in tmp_path.iterdir()] == [picture.name]
+    assert picture.read_bytes().startswith(b"GIF89a")
+    with Image.open(picture) as image:
+        assert image.n_frames == 12
+        assert image.info["loop"] == 0
 
 
 def test_readme_lists_every_example(repo_root: Path) -> None:
