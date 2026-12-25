@@ -13,8 +13,12 @@ releases.
 - `polecraft animate --sweep current --to A` and `--sweep advance --to DEGREES` (and `animate_sweep`) hold the rotor at `--start` and step the current or its advance instead of turning the rotor: a current ramp shows the steel saturating, with the torque per ampere falling, and an advance sweep the magnets' field being weakened. The strip shows the torque at that rotor angle and the flux linked by each phase against the value swept.
 - With no current, the waveform strip warns (`CoarseMeshWarning`) when the mesh has fewer than 10 node spacings around the air gap in a cogging period, as the cogging study does.
 
+- A benchmark suite against FEMM 4.2 (`tests/test_benchmark_suite.py`, cases in `tests/benchmark_suite.py`): static torque, phase flux linkage, air-gap field, back-EMF, magnet flux, d- and q-axis inductance, cogging torque and the torque over a cycle at 10 A, for both example designs, with the placeholder steel and with the library's M270-35A curve, each with a stated tolerance. `docs/accuracy.md` lists every case with both programs' values, the gap and the tolerance, written by `benchmarks/accuracy.py`. New FEMM results for the 12-slot 10-pole example, the loaded torque of both designs and the library steel are in `tests/data/femm/benchmarks.json`, made by `make_benchmarks.py` beside it.
+- `BHCurve.table_with_tail()`: the BH table followed by points along the curve's law beyond it.
+
 ### Changed
 
+- FEMM scripts give a steel the points of its curve beyond the table when the table ends well short of air's slope, as the library's M270-35A does at 1.8 T. FEMM carries a table's last segment on as a straight line, so with the table alone it modelled a steel that never saturates, and at 40 A its torque was 3.8 % (12s10p) and 5.4 % (36s42p) above ours for want of the same steel. Tables that already end nearly as soft as air, such as the placeholder, are written as before.
 - GIF frames take their 256 colours by maximum coverage instead of median cut, so thin curves keep their colours; in a frame of the example motor the field's colours moved by at most 12 of 255 (25 before).
 
 ## [0.0.6] - 2026-12-16

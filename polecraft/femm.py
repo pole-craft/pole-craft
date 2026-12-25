@@ -553,9 +553,11 @@ def _material_lines(name: str, model: Material) -> list[str]:
         return [f'mi_addmaterial("{name}", {mu!r}, {mu!r}, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0)']
     if isinstance(model, BHCurve):
         lines = [f'mi_addmaterial("{name}", 1000, 1000, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0)']
-        # The table itself, point for point: both programs start from the same numbers.
+        # The table itself, point for point, so both programs start from the same
+        # numbers; then the solver's law beyond it, which FEMM would otherwise
+        # replace with its last segment carried on.
         return lines + [
-            f'mi_addbhpoint("{name}", {float(b)!r}, {float(h)!r})' for b, h in zip(model.b, model.h)
+            f'mi_addbhpoint("{name}", {float(b)!r}, {float(h)!r})' for b, h in zip(*model.table_with_tail())
         ]
     raise ValueError(
         f"'{name}': a material for FEMM must be linear, a magnet or a BH table, "

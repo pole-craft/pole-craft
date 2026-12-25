@@ -1528,3 +1528,28 @@ def test_the_placeholder_field_must_be_true_or_false(tmp_path, monkeypatch):
 def test_an_entry_says_whether_it_is_a_placeholder(tmp_path, monkeypatch):
     magnet = library_entry(MAGNET + "placeholder: true\n", tmp_path, monkeypatch)
     assert magnet.origin == Origin(name="broken", placeholder=True)
+
+
+# The curve as a table for programs that extend the last segment as a straight line
+
+
+def test_a_table_with_tail_follows_the_curve_beyond_the_table() -> None:
+    curve = load_material("M270-35A")
+    b, h = curve.table_with_tail()
+    rows = len(curve.b)
+    assert list(b[:rows]) == list(curve.b) and list(h[:rows]) == list(curve.h)
+    assert len(b) > rows + 4 and np.all(np.diff(b) > 0.0) and np.all(np.diff(h) > 0.0)
+    assert np.allclose(h[rows:], curve.field_strength(b[rows:]), rtol=1e-12)
+    # The straight line past the last point is then as soft as air, as the tail becomes.
+    assert MU0 * (h[-1] - h[-2]) / (b[-1] - b[-2]) == pytest.approx(1.0, abs=1e-3)
+    # Between the points, that line keeps close to the curve.
+    between = 0.5 * (b[rows - 1 : -1] + b[rows:])
+    on_line = 0.5 * (h[rows - 1 : -1] + h[rows:])
+    assert np.all(np.abs(on_line - curve.field_strength(between)) < 0.03 * curve.field_strength(between))
+
+
+def test_a_table_ending_nearly_as_soft_as_air_gets_no_tail() -> None:
+    steel = load_material("generic_35A_placeholder")
+    for curve in (steel, steel.stacked(0.95)):
+        b, h = curve.table_with_tail()
+        assert list(b) == list(curve.b) and list(h) == list(curve.h)

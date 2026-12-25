@@ -301,6 +301,17 @@ def test_the_steel_curve_is_the_table_of_the_material_file_point_for_point(
     assert [row[2] for row in points] == list(curve.h)
 
 
+def test_a_steel_that_saturates_beyond_its_table_reaches_femm_with_its_tail(geometry, cases) -> None:
+    # FEMM carries the last segment on as a straight line; given only the table,
+    # it would model a steel that never saturates beyond 1.8 T.
+    steel = load_material("M270-35A")
+    text = femm_script(geometry, {"M270-35A": steel, "N42SH": Magnet(BR, MU_R)}, cases, "r.txt", gap_points=8)
+    points = calls(text, "mi_addbhpoint")
+    b, h = steel.table_with_tail()
+    assert len(points) == len(b) > len(steel.b)
+    assert [row[1] for row in points] == list(b) and [row[2] for row in points] == list(h)
+
+
 def test_with_the_design_femm_gets_the_stacked_steel_and_the_warm_magnet(
     machine, geometry, cases
 ) -> None:

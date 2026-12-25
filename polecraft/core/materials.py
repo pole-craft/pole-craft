@@ -335,6 +335,11 @@ class FrohlichSteel:
         return np.where(beyond, high, low)
 
 
+# Ends of a BH table within this share of air's slope get no tail points (table_with_tail).
+TAIL_SOFTNESS = 0.01
+TAIL_STEPS = (0.1, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 9.0, 14.0)
+
+
 class BHCurve:
     """A soft magnetic material described by a table of B against H.
 
@@ -466,6 +471,22 @@ class BHCurve:
         """Field strength H in A/m at flux density magnitudes ``b`` in tesla."""
         b, i = self._locate(b)
         return self._h_and_slope(b, i)[0]
+
+    def table_with_tail(self) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """The table, then points along the law beyond it: (B in T, H in A/m).
+
+        For a program that takes a BH table and carries its last segment on
+        as a straight line, as FEMM does. Given only the table, it would model
+        a steel whose polarisation rises without end at the table's end slope;
+        with these points it follows this curve until the line past the last
+        one is as soft as air, which the curve tends to. A table whose end is
+        within 1 % of air's slope already ends that way and comes back as it is.
+        """
+        if self._length == 0.0 or 1.0 - MU0 * self._d[-1] <= TAIL_SOFTNESS:
+            return self.b.copy(), self.h.copy()
+        # In lengths L of the tail: its slope is within 1e-6 of air's by the last.
+        extra = self.b[-1] + self._length * np.array(TAIL_STEPS)
+        return np.append(self.b, extra), np.append(self.h, self.field_strength(extra))
 
     def reluctivity(self, b: ArrayLike) -> NDArray[np.float64]:
         """Reluctivity H / B in m/H at flux density magnitudes ``b`` in tesla."""
