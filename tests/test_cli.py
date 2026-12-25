@@ -56,8 +56,9 @@ def gmsh_or_stand_in(monkeypatch: pytest.MonkeyPatch) -> None:
 # The mesh command
 
 
-def test_the_three_example_designs_are_shipped() -> None:
+def test_the_four_example_designs_are_shipped() -> None:
     assert [path.name for path in shipped_designs()] == [
+        "qdd_inner_12s10p.yaml",
         "qdd_outer_12s10p.yaml",
         "qdd_outer_24s28p.yaml",
         "qdd_outer_36s42p.yaml",

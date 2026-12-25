@@ -31,7 +31,7 @@ def test_parameters_are_the_design_geometry(machine: Machine) -> None:
 
 
 def test_registry_still_serves_the_design_loader() -> None:
-    assert machine_types() == ["qdd_outer"]
+    assert machine_types() == ["qdd_inner", "qdd_outer"]
     assert parameters_class("qdd_outer") is QddOuterParameters
     assert QddOuter.Parameters is QddOuterParameters
 
@@ -50,7 +50,8 @@ def test_a_machine_without_geometry_cannot_be_created(machine: Machine) -> None:
 
 @pytest.mark.parametrize(
     "first", ["polecraft.machines", "polecraft.design", "polecraft.core.geometry",
-              "polecraft.machines.base", "polecraft.machines.qdd_outer"]
+              "polecraft.machines.base", "polecraft.machines.qdd_outer",
+              "polecraft.machines.qdd_inner"]
 )
 def test_modules_import_in_any_order(first: str) -> None:
     code = f"import {first}; import polecraft; import polecraft.machines"

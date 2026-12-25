@@ -9,12 +9,14 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from polecraft.machines.base import Machine, MachineParameters
+from polecraft.machines.qdd_inner import QddInner
 from polecraft.machines.qdd_outer import QddOuter
 
 if TYPE_CHECKING:
     from polecraft.design import Design
 
 _MACHINES: dict[str, type[Machine]] = {
+    "qdd_inner": QddInner,
     "qdd_outer": QddOuter,
 }
 

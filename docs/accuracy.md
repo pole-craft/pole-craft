@@ -16,7 +16,8 @@ real grade. How the model compares with a measured motor is in
 [u8_comparison.md](u8_comparison.md).
 
 - Designs: `designs/qdd_outer_36s42p.yaml` (36 slots, 42 poles, the
-  reference motor) and `designs/qdd_outer_12s10p.yaml` (12 slots, 10 poles).
+  reference motor), `designs/qdd_outer_12s10p.yaml` (12 slots, 10 poles)
+  and, with the rotor inside the stator, `designs/qdd_inner_12s10p.yaml`.
 - Steel: the placeholder curve `generic_35A_placeholder`, or the library's
   measured typical M270-35A curve, both stacked as the design files say.
 - Pole-Craft solves the repeating slice on its default mesh (size 1), size
@@ -57,6 +58,12 @@ real grade. How the model compares with a measured motor is in
 | `small_cogging` | 12s10p | placeholder | cogging torque, fundamental | 0.0042217 | 0.0040865 | 3.31 % | of FEMM's value (its fine mesh) | 6 % |
 | `small_loaded_mean` | 12s10p | placeholder | torque over a cycle at 10 A, mean | 0.47483 | 0.47473 | 0.02 % | of FEMM's value | 1 % |
 | `small_loaded_ripple` | 12s10p | placeholder | torque over a cycle at 10 A, peak to peak | 0.011745 | 0.012105 | 2.98 % | of FEMM's value | 10 % |
+| `inner_torque_10A` | 12s10p inner | placeholder | static torque, 10 A | 0.66746 | 0.66729 | 0.03 % | of FEMM's value | 1 % |
+| `inner_torque_40A` | 12s10p inner | placeholder | static torque, 40 A | 2.5175 | 2.5183 | 0.03 % | of FEMM's value | 1 % |
+| `inner_linkage_10A` | 12s10p inner | placeholder | phase flux linkage, 10 A | 0.00062641 | 0.00064605 | 0.24 % | worst phase, of the largest | 1 % |
+| `inner_emf_fundamental` | 12s10p inner | placeholder | back-EMF, fundamental | 4.4473 | 4.4471 | 0.00 % | worst phase, of FEMM's value | 0.5 % |
+| `inner_emf_waveform` | 12s10p inner | placeholder | back-EMF, waveform | 0.01227 V | peak 4.165 V | 0.29 % | largest difference, of the peak | 1 % |
+| `inner_loaded_mean` | 12s10p inner | placeholder | torque over a cycle at 10 A, mean | 0.66574 | 0.6663 | 0.08 % | of FEMM's value | 1 % |
 | `reference_library_torque_10A` | 36s42p | M270-35A | static torque, 10 A | 3.1274 | 3.1326 | 0.16 % | of FEMM's value | 1 % |
 | `reference_library_torque_40A` | 36s42p | M270-35A | static torque, 40 A | 8.7396 | 8.7202 | 0.22 % | of FEMM's value | 1 % |
 | `small_library_torque_10A` | 12s10p | M270-35A | static torque, 10 A | 0.45679 | 0.45838 | 0.35 % | of FEMM's value | 1 % |
@@ -84,4 +91,4 @@ to show how far its own results are settled.
 - Core loss, efficiency, demagnetisation and the end-effect correction:
   FEMM's magnetostatic solve does not give them in a comparable form.
 
-Made on 2026-12-25 with Pole-Craft 0.0.6, Python 3.11.5, on Windows 10, in 59 s.
+Made on 2026-12-25 with Pole-Craft 0.0.6, Python 3.11.5, on Windows 10, in 60 s.

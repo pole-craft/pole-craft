@@ -27,7 +27,7 @@ from benchmark_suite import CASES, LIBRARY, REFERENCE, stored  # noqa: E402
 import polecraft  # noqa: E402
 
 STEEL_NAMES = {"generic_35A_placeholder": "placeholder", LIBRARY: "M270-35A"}
-DESIGN_NAMES = {REFERENCE: "36s42p", "qdd_outer_12s10p": "12s10p"}
+DESIGN_NAMES = {REFERENCE: "36s42p", "qdd_outer_12s10p": "12s10p", "qdd_inner_12s10p": "12s10p inner"}
 
 INTRO = """# Accuracy: Pole-Craft against FEMM 4.2
 
@@ -47,7 +47,8 @@ real grade. How the model compares with a measured motor is in
 [u8_comparison.md](u8_comparison.md).
 
 - Designs: `designs/qdd_outer_36s42p.yaml` (36 slots, 42 poles, the
-  reference motor) and `designs/qdd_outer_12s10p.yaml` (12 slots, 10 poles).
+  reference motor), `designs/qdd_outer_12s10p.yaml` (12 slots, 10 poles)
+  and, with the rotor inside the stator, `designs/qdd_inner_12s10p.yaml`.
 - Steel: the placeholder curve `generic_35A_placeholder`, or the library's
   measured typical M270-35A curve, both stacked as the design files say.
 - Pole-Craft solves the repeating slice on its default mesh (size 1), size

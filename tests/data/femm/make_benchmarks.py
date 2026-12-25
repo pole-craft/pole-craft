@@ -15,7 +15,10 @@ FEMM solves the whole machine; results go to benchmarks.json beside this file:
 - the torque of both example designs over one electrical cycle at 10 A with
   the currents following the rotor (loaded torque and its ripple);
 - the static cases of both designs again with the library's M270-35A steel
-  curve instead of the placeholder (normal and fine mesh).
+  curve instead of the placeholder (normal and fine mesh);
+- the 12-slot 10-pole inner-rotor example: the static cases (fine mesh), its
+  flux linkage with no current over a cycle, and its torque over a cycle at
+  10 A.
 
 The magnet is the placeholder of the other reference files. The angles and
 cases are cut into short runs that go to several FEMM processes at once.
@@ -45,7 +48,7 @@ CHUNK = 4  # cases a FEMM process solves
 LOADED_CURRENT = 10.0  # A peak
 # Samples a cycle: whole node spacings of each design's band, and enough for
 # the 12-slot design's 12th torque harmonic.
-CYCLE_POINTS = {"qdd_outer_36s42p": 24, "qdd_outer_12s10p": 48}
+CYCLE_POINTS = {"qdd_outer_36s42p": 24, "qdd_outer_12s10p": 48, "qdd_inner_12s10p": 24}
 USUAL_PLACES = (r"C:\femm42\bin\femm.exe", r"C:\Program Files\femm42\bin\femm.exe")
 HALF_TURN = math.pi / 2
 
@@ -88,6 +91,12 @@ RUNS = {
     "reference_library_static_fine": ("qdd_outer_36s42p", STEELS[1], 2.0, lambda d: static_cases()),
     "small_library_static": ("qdd_outer_12s10p", STEELS[1], 1.0, lambda d: static_cases()),
     "small_library_static_fine": ("qdd_outer_12s10p", STEELS[1], 2.0, lambda d: static_cases()),
+    "inner_static_fine": ("qdd_inner_12s10p", STEELS[0], 2.0, lambda d: static_cases()),
+    "inner_back_emf": ("qdd_inner_12s10p", STEELS[0], 1.0, lambda d: cycle_cases(d, 0.0, 24)),
+    "inner_loaded": (
+        "qdd_inner_12s10p", STEELS[0], 1.0,
+        lambda d: cycle_cases(d, LOADED_CURRENT, CYCLE_POINTS["qdd_inner_12s10p"]),
+    ),
 }
 
 
@@ -110,8 +119,9 @@ def main() -> None:
     magnet = Magnet(remanence=REMANENCE, relative_permeability=PERMEABILITY)
     reference = {
         "what": "FEMM results for the benchmark suite: the 12-slot 10-pole example at rotor "
-        "angle 0 and over a cycle, the loaded torque of both examples over a cycle, and the "
-        "static cases with the library M270-35A steel. Placeholder magnet, not a real grade.",
+        "angle 0 and over a cycle, the loaded torque of both examples over a cycle, the "
+        "static cases with the library M270-35A steel, and the inner-rotor example. "
+        "Placeholder magnet, not a real grade.",
         "made_by": "tests/data/femm/make_benchmarks.py",
         "made_on": datetime.date.today().isoformat(),
         "femm": "FEMM 4.2, file of " + _file_date(femm),

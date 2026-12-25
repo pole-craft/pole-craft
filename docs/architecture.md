@@ -10,7 +10,7 @@ rotor angle. Torque and the flux linked by each phase are read off the
 solved field. Studies over many solves give cogging, back-EMF, losses,
 flux and efficiency maps, and sweeps over design values.
 What is not built yet: a real magnet grade, and any machine other than the
-outer-rotor one.
+outer- and inner-rotor ones.
 
 ## From design file to results
 
@@ -119,8 +119,9 @@ is how the solver is checked: the package never runs FEMM. The stored FEMM
 results and the script that makes them are in `tests/data/femm/`.
 
 **`polecraft/machines/`** holds one module per machine type, and the
-contract they follow in `polecraft/machines/base.py`. The only machine so
-far is `qdd_outer`, in `polecraft/machines/qdd_outer.py`. The table that
+contract they follow in `polecraft/machines/base.py`. The machines are
+`qdd_outer` (`polecraft/machines/qdd_outer.py`) and `qdd_inner`
+(`polecraft/machines/qdd_inner.py`). The table that
 maps a design file's `type` to a machine is in
 `polecraft/machines/__init__.py`, and it is the only place where a machine
 type is named.

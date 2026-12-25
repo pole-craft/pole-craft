@@ -38,7 +38,7 @@ DATA = ROOT / "tests" / "data" / "femm"
 REMANENCE, PERMEABILITY = 1.2, 1.05
 SPEED = 100.0  # rad/s, for the back-EMF; it scales both sides alike
 GAP_SAMPLES = 14400  # our gap field steps from triangle to triangle
-REFERENCE, SMALL = "qdd_outer_36s42p", "qdd_outer_12s10p"
+REFERENCE, SMALL, INNER = "qdd_outer_36s42p", "qdd_outer_12s10p", "qdd_inner_12s10p"
 PLACEHOLDER, LIBRARY = "generic_35A_placeholder", "M270-35A"
 
 
@@ -68,6 +68,8 @@ def femm_static(design: str, steel: str, current: float, fine: bool = True) -> d
     """FEMM's static case at rotor angle 0 on the q axis."""
     if design == REFERENCE and steel == PLACEHOLDER:
         cases = stored(REFERENCE)["runs"]["fine" if fine else "normal"]["cases"]
+    elif design == INNER:
+        cases = stored("benchmarks")["runs"]["inner_static_fine"]["cases"]  # FEMM's fine mesh only
     else:
         run = ("small" if design == SMALL else "reference") + ("_library" if steel == LIBRARY else "") + "_static"
         cases = stored("benchmarks")["runs"][run + ("_fine" if fine else "")]["cases"]
@@ -304,6 +306,13 @@ CASES = [
     Case("small_cogging", SMALL, PLACEHOLDER, "cogging torque, fundamental", "of FEMM's value (its fine mesh)", 0.06, small_cogging, "Our mesh size 0.35; at size 1 the band is too coarse for cogging."),
     Case("small_loaded_mean", SMALL, PLACEHOLDER, "torque over a cycle at 10 A, mean", "of FEMM's value", 0.01, loaded_mean(SMALL, "small_loaded", 0.35, 48)),
     Case("small_loaded_ripple", SMALL, PLACEHOLDER, "torque over a cycle at 10 A, peak to peak", "of FEMM's value", 0.10, loaded_ripple(SMALL, "small_loaded", 0.35, 48), "Our mesh size 0.35, as for the cogging torque, which is part of the ripple."),
+    # 12-slot 10-pole inner-rotor example, placeholder steel
+    Case("inner_torque_10A", INNER, PLACEHOLDER, "static torque, 10 A", "of FEMM's value", 0.01, static_torque(INNER, PLACEHOLDER, 10.0)),
+    Case("inner_torque_40A", INNER, PLACEHOLDER, "static torque, 40 A", "of FEMM's value", 0.01, static_torque(INNER, PLACEHOLDER, 40.0)),
+    Case("inner_linkage_10A", INNER, PLACEHOLDER, "phase flux linkage, 10 A", "worst phase, of the largest", 0.01, linkage(INNER, 10.0)),
+    Case("inner_emf_fundamental", INNER, PLACEHOLDER, "back-EMF, fundamental", "worst phase, of FEMM's value", 0.005, emf_fundamental(INNER, "inner_back_emf")),
+    Case("inner_emf_waveform", INNER, PLACEHOLDER, "back-EMF, waveform", "largest difference, of the peak", 0.01, emf_waveform(INNER, "inner_back_emf")),
+    Case("inner_loaded_mean", INNER, PLACEHOLDER, "torque over a cycle at 10 A, mean", "of FEMM's value", 0.01, loaded_mean(INNER, "inner_loaded", 1.0, 24)),
     # The library's M270-35A steel
     Case("reference_library_torque_10A", REFERENCE, LIBRARY, "static torque, 10 A", "of FEMM's value", 0.01, static_torque(REFERENCE, LIBRARY, 10.0)),
     Case("reference_library_torque_40A", REFERENCE, LIBRARY, "static torque, 40 A", "of FEMM's value", 0.01, static_torque(REFERENCE, LIBRARY, 40.0)),

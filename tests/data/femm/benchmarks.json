@@ -1,5 +1,5 @@
 {
- "what": "FEMM results for the benchmark suite: the 12-slot 10-pole example at rotor angle 0 and over a cycle, the loaded torque of both examples over a cycle, and the static cases with the library M270-35A steel. Placeholder magnet, not a real grade.",
+ "what": "FEMM results for the benchmark suite: the 12-slot 10-pole example at rotor angle 0 and over a cycle, the loaded torque of both examples over a cycle, the static cases with the library M270-35A steel, and the inner-rotor example. Placeholder magnet, not a real grade.",
  "made_by": "tests/data/femm/make_benchmarks.py",
  "made_on": "2026-12-25",
  "femm": "FEMM 4.2, file of 2019-04-21",
@@ -328,6 +328,59 @@
    },
    "winding": {
     "wire_diameter_mm": 0.5,
+    "insulated_diameter_mm": null,
+    "turns_per_coil": 20,
+    "parallel_strands": 1,
+    "conductor": "copper",
+    "connection": "star",
+    "temperature_C": 100.0
+   },
+   "steel": {
+    "stator": "M270-35A",
+    "rotor": "M270-35A",
+    "stacking_factor": 0.95,
+    "stator_laminated": true,
+    "rotor_laminated": true,
+    "rotor_stacking_factor": 0.95
+   }
+  },
+  "qdd_inner_12s10p": {
+   "format_version": 1,
+   "type": "qdd_inner",
+   "slots": 12,
+   "poles": 10,
+   "geometry": {
+    "air_gap_mm": 0.5,
+    "stator": {
+     "outer_diameter_mm": 50.0,
+     "yoke_thickness_mm": 3.0,
+     "slot_depth_mm": 6.0,
+     "tooth_width_mm": 4.5,
+     "tooth_tip_taper_mm": 0.8,
+     "tooth_tip_height_mm": 0.6,
+     "slot_opening_mm": 2.0
+    },
+    "magnet": {
+     "thickness_mm": 2.0,
+     "arc_fraction": 0.85,
+     "magnetisation": "parallel"
+    },
+    "rotor": {
+     "yoke_thickness_mm": 4.0
+    }
+   },
+   "axial": {
+    "stack_length_mm": 20.0,
+    "magnet_overhang_mm": 0.0,
+    "skew_deg": 0.0,
+    "end_winding_overhang_mm": null
+   },
+   "magnet": {
+    "material": "N42SH",
+    "temperature_C": 80.0
+   },
+   "winding": {
+    "wire_diameter_mm": 0.4,
     "insulated_diameter_mm": null,
     "turns_per_coil": 20,
     "parallel_strands": 1,
@@ -2414,6 +2467,897 @@
     }
    ],
    "nodes": 131043
+  },
+  "inner_static_fine": {
+   "design": "qdd_inner_12s10p",
+   "steel": "generic_35A_placeholder",
+   "fineness": 2.0,
+   "cases": [
+    {
+     "label": "q_0",
+     "angle": 0.0,
+     "current": 0.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 0.0,
+      "B": 0.0,
+      "C": 0.0
+     },
+     "torque": 5.61548494393e-05,
+     "flux_linkage": {
+      "A": 0.00870619281116,
+      "B": -0.00218095340383,
+      "C": -0.00616356044789
+     }
+    },
+    {
+     "label": "q_10",
+     "angle": 0.0,
+     "current": 10.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": -2.58819045103,
+      "B": 9.65925826289,
+      "C": -7.07106781187
+     },
+     "torque": 0.667289531061,
+     "flux_linkage": {
+      "A": 0.00794675740048,
+      "B": 0.000646045114046,
+      "C": -0.00821624997
+     }
+    },
+    {
+     "label": "q_40",
+     "angle": 0.0,
+     "current": 40.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": -10.3527618041,
+      "B": 38.6370330516,
+      "C": -28.2842712475
+     },
+     "torque": 2.51832379555,
+     "flux_linkage": {
+      "A": 0.00560145679548,
+      "B": 0.00804904383928,
+      "C": -0.0128242140729
+     }
+    }
+   ],
+   "nodes": 109521
+  },
+  "inner_back_emf": {
+   "design": "qdd_inner_12s10p",
+   "steel": "generic_35A_placeholder",
+   "fineness": 1.0,
+   "cases": [
+    {
+     "label": "angle_0",
+     "angle": 0.0,
+     "current": 0.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 0.0,
+      "B": 0.0,
+      "C": 0.0
+     },
+     "torque": 4.05777653587e-05,
+     "flux_linkage": {
+      "A": 0.00870607642492,
+      "B": -0.00218077572521,
+      "C": -0.00616396739155
+     }
+    },
+    {
+     "label": "angle_1",
+     "angle": 0.05235987755982988,
+     "current": 0.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 0.0,
+      "B": 0.0,
+      "C": 0.0
+     },
+     "torque": -3.81937763952e-05,
+     "flux_linkage": {
+      "A": 0.00770941409727,
+      "B": 6.28887835411e-08,
+      "C": -0.00770899833338
+     }
+    },
+    {
+     "label": "angle_2",
+     "angle": 0.10471975511965977,
+     "current": 0.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 0.0,
+      "B": 0.0,
+      "C": 0.0
+     },
+     "torque": 1.79752049369e-06,
+     "flux_linkage": {
+      "A": 0.00616432933992,
+      "B": 0.00218081520464,
+      "C": -0.00870580685436
+     }
+    },
+    {
+     "label": "angle_3",
+     "angle": 0.15707963267948966,
+     "current": 0.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 0.0,
+      "B": 0.0,
+      "C": 0.0
+     },
+     "torque": 6.48251545168e-07,
+     "flux_linkage": {
+      "A": 0.00427875204755,
+      "B": 0.00427809614454,
+      "C": -0.00906972839643
+     }
+    },
+    {
+     "label": "angle_4",
+     "angle": 0.20943951023931953,
+     "current": 0.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 0.0,
+      "B": 0.0,
+      "C": 0.0
+     },
+     "torque": -8.89103326052e-05,
+     "flux_linkage": {
+      "A": 0.00218118471656,
+      "B": 0.00616376372049,
+      "C": -0.0087060653893
+     }
+    },
+    {
+     "label": "angle_5",
+     "angle": 0.2617993877991494,
+     "current": 0.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 0.0,
+      "B": 0.0,
+      "C": 0.0
+     },
+     "torque": -9.64358276659e-05,
+     "flux_linkage": {
+      "A": -9.67311744867e-08,
+      "B": 0.00770912147659,
+      "C": -0.00770891172327
+     }
+    },
+    {
+     "label": "angle_6",
+     "angle": 0.3141592653589793,
+     "current": 0.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 0.0,
+      "B": 0.0,
+      "C": 0.0
+     },
+     "torque": 3.23143165097e-05,
+     "flux_linkage": {
+      "A": -0.00218104617535,
+      "B": 0.0087058657918,
+      "C": -0.00616415249498
+     }
+    },
+    {
+     "label": "angle_7",
+     "angle": 0.3665191429188092,
+     "current": 0.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 0.0,
+      "B": 0.0,
+      "C": 0.0
+     },
+     "torque": -3.10310413105e-05,
+     "flux_linkage": {
+      "A": -0.0042780736528,
+      "B": 0.00906977398343,
+      "C": -0.0042784934866
+     }
+    },
+    {
+     "label": "angle_8",
+     "angle": 0.41887902047863906,
+     "current": 0.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 0.0,
+      "B": 0.0,
+      "C": 0.0
+     },
+     "torque": 4.8309709798e-05,
+     "flux_linkage": {
+      "A": -0.00616375126799,
+      "B": 0.00870603957704,
+      "C": -0.00218138174304
+     }
+    },
+    {
+     "label": "angle_9",
+     "angle": 0.47123889803846897,
+     "current": 0.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 0.0,
+      "B": 0.0,
+      "C": 0.0
+     },
+     "torque": 6.16003677242e-05,
+     "flux_linkage": {
+      "A": -0.00770907156436,
+      "B": 0.00770922766166,
+      "C": 2.50686934803e-07
+     }
+    },
+    {
+     "label": "angle_10",
+     "angle": 0.5235987755982988,
+     "current": 0.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 0.0,
+      "B": 0.0,
+      "C": 0.0
+     },
+     "torque": 8.9201772616e-05,
+     "flux_linkage": {
+      "A": -0.00870590977272,
+      "B": 0.00616424179171,
+      "C": 0.00218052714544
+     }
+    },
+    {
+     "label": "angle_11",
+     "angle": 0.5759586531581288,
+     "current": 0.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 0.0,
+      "B": 0.0,
+      "C": 0.0
+     },
+     "torque": 4.12788508431e-05,
+     "flux_linkage": {
+      "A": -0.00907028795014,
+      "B": 0.00427833307904,
+      "C": 0.00427814886578
+     }
+    },
+    {
+     "label": "angle_12",
+     "angle": 0.6283185307179586,
+     "current": 0.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 0.0,
+      "B": 0.0,
+      "C": 0.0
+     },
+     "torque": 7.48682294038e-05,
+     "flux_linkage": {
+      "A": -0.00870613879987,
+      "B": 0.00218114349061,
+      "C": 0.00616402031245
+     }
+    },
+    {
+     "label": "angle_13",
+     "angle": 0.6806784082777885,
+     "current": 0.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 0.0,
+      "B": 0.0,
+      "C": 0.0
+     },
+     "torque": -7.10699393036e-05,
+     "flux_linkage": {
+      "A": -0.00770939602115,
+      "B": 2.40766065999e-07,
+      "C": 0.00770881791018
+     }
+    },
+    {
+     "label": "angle_14",
+     "angle": 0.7330382858376184,
+     "current": 0.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 0.0,
+      "B": 0.0,
+      "C": 0.0
+     },
+     "torque": -1.21976433162e-05,
+     "flux_linkage": {
+      "A": -0.00616440365489,
+      "B": -0.0021813727357,
+      "C": 0.00870596075631
+     }
+    },
+    {
+     "label": "angle_15",
+     "angle": 0.7853981633974483,
+     "current": 0.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 0.0,
+      "B": 0.0,
+      "C": 0.0
+     },
+     "torque": 8.49604325928e-05,
+     "flux_linkage": {
+      "A": -0.00427849823268,
+      "B": -0.00427865062263,
+      "C": 0.00906969190818
+     }
+    },
+    {
+     "label": "angle_16",
+     "angle": 0.8377580409572781,
+     "current": 0.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 0.0,
+      "B": 0.0,
+      "C": 0.0
+     },
+     "torque": -0.000104763324803,
+     "flux_linkage": {
+      "A": -0.00218116247588,
+      "B": -0.00616431067411,
+      "C": 0.00870600038425
+     }
+    },
+    {
+     "label": "angle_17",
+     "angle": 0.8901179185171081,
+     "current": 0.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 0.0,
+      "B": 0.0,
+      "C": 0.0
+     },
+     "torque": -4.90766255606e-05,
+     "flux_linkage": {
+      "A": -3.04827071067e-07,
+      "B": -0.00770962696818,
+      "C": 0.00770936737155
+     }
+    },
+    {
+     "label": "angle_18",
+     "angle": 0.9424777960769379,
+     "current": 0.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 0.0,
+      "B": 0.0,
+      "C": 0.0
+     },
+     "torque": -4.53082992883e-05,
+     "flux_linkage": {
+      "A": 0.00218104876407,
+      "B": -0.00870603893075,
+      "C": 0.00616455689978
+     }
+    },
+    {
+     "label": "angle_19",
+     "angle": 0.9948376736367678,
+     "current": 0.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 0.0,
+      "B": 0.0,
+      "C": 0.0
+     },
+     "torque": -7.90428956217e-06,
+     "flux_linkage": {
+      "A": 0.00427804900411,
+      "B": -0.00906969979636,
+      "C": 0.00427851279635
+     }
+    },
+    {
+     "label": "angle_20",
+     "angle": 1.0471975511965976,
+     "current": 0.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 0.0,
+      "B": 0.0,
+      "C": 0.0
+     },
+     "torque": 7.62325804778e-06,
+     "flux_linkage": {
+      "A": 0.0061640479067,
+      "B": -0.00870598647057,
+      "C": 0.00218121122856
+     }
+    },
+    {
+     "label": "angle_21",
+     "angle": 1.0995574287564276,
+     "current": 0.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 0.0,
+      "B": 0.0,
+      "C": 0.0
+     },
+     "torque": 0.000180859333648,
+     "flux_linkage": {
+      "A": 0.007709572097,
+      "B": -0.00770938453696,
+      "C": -2.06547295395e-07
+     }
+    },
+    {
+     "label": "angle_22",
+     "angle": 1.1519173063162575,
+     "current": 0.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 0.0,
+      "B": 0.0,
+      "C": 0.0
+     },
+     "torque": 0.000217702356517,
+     "flux_linkage": {
+      "A": 0.00870597976087,
+      "B": -0.00616419588466,
+      "C": -0.00218109726085
+     }
+    },
+    {
+     "label": "angle_23",
+     "angle": 1.2042771838760873,
+     "current": 0.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 0.0,
+      "B": 0.0,
+      "C": 0.0
+     },
+     "torque": 7.19209102055e-05,
+     "flux_linkage": {
+      "A": 0.00906994656924,
+      "B": -0.00427836673116,
+      "C": -0.00427858928712
+     }
+    }
+   ],
+   "nodes": 32298
+  },
+  "inner_loaded": {
+   "design": "qdd_inner_12s10p",
+   "steel": "generic_35A_placeholder",
+   "fineness": 1.0,
+   "cases": [
+    {
+     "label": "angle_0",
+     "angle": 0.0,
+     "current": 10.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": -2.58819045103,
+      "B": 9.65925826289,
+      "C": -7.07106781187
+     },
+     "torque": 0.667366790213,
+     "flux_linkage": {
+      "A": 0.00794745087113,
+      "B": 0.000641367377869,
+      "C": -0.00821348470778
+     }
+    },
+    {
+     "label": "angle_1",
+     "angle": 0.05235987755982988,
+     "current": 10.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": -5.0,
+      "B": 10.0,
+      "C": -5.0
+     },
+     "torque": 0.665536650262,
+     "flux_linkage": {
+      "A": 0.00624204683919,
+      "B": 0.00291278452131,
+      "C": -0.00915610349293
+     }
+    },
+    {
+     "label": "angle_2",
+     "angle": 0.10471975511965977,
+     "current": 10.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": -7.07106781187,
+      "B": 9.65925826289,
+      "C": -2.58819045103
+     },
+     "torque": 0.667802141748,
+     "flux_linkage": {
+      "A": 0.00408973010562,
+      "B": 0.0049883665662,
+      "C": -0.00945519169789
+     }
+    },
+    {
+     "label": "angle_3",
+     "angle": 0.15707963267948966,
+     "current": 10.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": -8.66025403784,
+      "B": 8.66025403784,
+      "C": 5.05321549807e-15
+     },
+     "torque": 0.664606446888,
+     "flux_linkage": {
+      "A": 0.00174119588206,
+      "B": 0.00679102125505,
+      "C": -0.00906719603259
+     }
+    },
+    {
+     "label": "angle_4",
+     "angle": 0.20943951023931953,
+     "current": 10.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": -9.65925826289,
+      "B": 7.07106781187,
+      "C": 2.58819045103
+     },
+     "torque": 0.667238639446,
+     "flux_linkage": {
+      "A": -0.000642000515715,
+      "B": 0.00821361787103,
+      "C": -0.00794747912676
+     }
+    },
+    {
+     "label": "angle_5",
+     "angle": 0.2617993877991494,
+     "current": 10.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": -10.0,
+      "B": 5.0,
+      "C": 5.0
+     },
+     "torque": 0.66537097887,
+     "flux_linkage": {
+      "A": -0.00291300105289,
+      "B": 0.00915601769887,
+      "C": -0.0062419154567
+     }
+    },
+    {
+     "label": "angle_6",
+     "angle": 0.3141592653589793,
+     "current": 10.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": -9.65925826289,
+      "B": 2.58819045103,
+      "C": 7.07106781187
+     },
+     "torque": 0.667654963246,
+     "flux_linkage": {
+      "A": -0.00498950605562,
+      "B": 0.00945510721119,
+      "C": -0.00408986974858
+     }
+    },
+    {
+     "label": "angle_7",
+     "angle": 0.3665191429188092,
+     "current": 10.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": -8.66025403784,
+      "B": -3.82856869893e-15,
+      "C": 8.66025403784
+     },
+     "torque": 0.664580468675,
+     "flux_linkage": {
+      "A": -0.00679168836766,
+      "B": 0.00906712713818,
+      "C": -0.00174148595433
+     }
+    },
+    {
+     "label": "angle_8",
+     "angle": 0.41887902047863906,
+     "current": 10.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": -7.07106781187,
+      "B": -2.58819045103,
+      "C": 9.65925826289
+     },
+     "torque": 0.66747136152,
+     "flux_linkage": {
+      "A": -0.00821347337659,
+      "B": 0.00794756388844,
+      "C": 0.000641201308556
+     }
+    },
+    {
+     "label": "angle_9",
+     "angle": 0.47123889803846897,
+     "current": 10.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": -5.0,
+      "B": -5.0,
+      "C": 10.0
+     },
+     "torque": 0.665551180812,
+     "flux_linkage": {
+      "A": -0.0091562036796,
+      "B": 0.0062421311383,
+      "C": 0.00291287550934
+     }
+    },
+    {
+     "label": "angle_10",
+     "angle": 0.5235987755982988,
+     "current": 10.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": -2.58819045103,
+      "B": -7.07106781187,
+      "C": 9.65925826289
+     },
+     "torque": 0.66775212702,
+     "flux_linkage": {
+      "A": -0.00945541033483,
+      "B": 0.00409001927604,
+      "C": 0.00498776311466
+     }
+    },
+    {
+     "label": "angle_11",
+     "angle": 0.5759586531581288,
+     "current": 10.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": -1.83697019872e-15,
+      "B": -8.66025403784,
+      "C": 8.66025403784
+     },
+     "torque": 0.664666374265,
+     "flux_linkage": {
+      "A": -0.00906757274129,
+      "B": 0.00174129887333,
+      "C": 0.00679160297777
+     }
+    },
+    {
+     "label": "angle_12",
+     "angle": 0.6283185307179586,
+     "current": 10.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 2.58819045103,
+      "B": -9.65925826289,
+      "C": 7.07106781187
+     },
+     "torque": 0.667377140216,
+     "flux_linkage": {
+      "A": -0.00794758581375,
+      "B": -0.000641303689508,
+      "C": 0.00821339768679
+     }
+    },
+    {
+     "label": "angle_13",
+     "angle": 0.6806784082777885,
+     "current": 10.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 5.0,
+      "B": -10.0,
+      "C": 5.0
+     },
+     "torque": 0.66551270353,
+     "flux_linkage": {
+      "A": -0.00624216748333,
+      "B": -0.00291269411051,
+      "C": 0.00915581697017
+     }
+    },
+    {
+     "label": "angle_14",
+     "angle": 0.7330382858376184,
+     "current": 10.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 7.07106781187,
+      "B": -9.65925826289,
+      "C": 2.58819045103
+     },
+     "torque": 0.66764970803,
+     "flux_linkage": {
+      "A": -0.00408999972566,
+      "B": -0.00498866246529,
+      "C": 0.0094552260666
+     }
+    },
+    {
+     "label": "angle_15",
+     "angle": 0.7853981633974483,
+     "current": 10.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 8.66025403784,
+      "B": -8.66025403784,
+      "C": -8.26946079743e-15
+     },
+     "torque": 0.664684543641,
+     "flux_linkage": {
+      "A": -0.00174088781122,
+      "B": -0.00679148469737,
+      "C": 0.00906699839137
+     }
+    },
+    {
+     "label": "angle_16",
+     "angle": 0.8377580409572781,
+     "current": 10.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 9.65925826289,
+      "B": -7.07106781187,
+      "C": -2.58819045103
+     },
+     "torque": 0.667237970185,
+     "flux_linkage": {
+      "A": 0.000642073508265,
+      "B": -0.00821361928479,
+      "C": 0.00794744846963
+     }
+    },
+    {
+     "label": "angle_17",
+     "angle": 0.8901179185171081,
+     "current": 10.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 10.0,
+      "B": -5.0,
+      "C": -5.0
+     },
+     "torque": 0.665494798112,
+     "flux_linkage": {
+      "A": 0.00291237528184,
+      "B": -0.00915634454527,
+      "C": 0.00624242997236
+     }
+    },
+    {
+     "label": "angle_18",
+     "angle": 0.9424777960769379,
+     "current": 10.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 9.65925826289,
+      "B": -2.58819045103,
+      "C": -7.07106781187
+     },
+     "torque": 0.667666587943,
+     "flux_linkage": {
+      "A": 0.00498912719089,
+      "B": -0.00945532900207,
+      "C": 0.00409032446376
+     }
+    },
+    {
+     "label": "angle_19",
+     "angle": 0.9948376736367678,
+     "current": 10.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 8.66025403784,
+      "B": -1.83697019872e-15,
+      "C": -8.66025403784
+     },
+     "torque": 0.664551049873,
+     "flux_linkage": {
+      "A": 0.00679178331797,
+      "B": -0.00906705567494,
+      "C": 0.00174149505773
+     }
+    },
+    {
+     "label": "angle_20",
+     "angle": 1.0471975511965976,
+     "current": 10.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 7.07106781187,
+      "B": 2.58819045103,
+      "C": -9.65925826289
+     },
+     "torque": 0.667321158108,
+     "flux_linkage": {
+      "A": 0.00821393401981,
+      "B": -0.00794749356768,
+      "C": -0.000640816318427
+     }
+    },
+    {
+     "label": "angle_21",
+     "angle": 1.0995574287564276,
+     "current": 10.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 5.0,
+      "B": 5.0,
+      "C": -10.0
+     },
+     "torque": 0.66566165672,
+     "flux_linkage": {
+      "A": 0.00915649208591,
+      "B": -0.006242210758,
+      "C": -0.00291299409404
+     }
+    },
+    {
+     "label": "angle_22",
+     "angle": 1.1519173063162575,
+     "current": 10.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 2.58819045103,
+      "B": 7.07106781187,
+      "C": -9.65925826289
+     },
+     "torque": 0.667876206119,
+     "flux_linkage": {
+      "A": 0.00945546425211,
+      "B": -0.00408983636749,
+      "C": -0.00498833908203
+     }
+    },
+    {
+     "label": "angle_23",
+     "angle": 1.2042771838760873,
+     "current": 10.0,
+     "advance": 0.0,
+     "phase_currents": {
+      "A": 3.06161699787e-15,
+      "B": 8.66025403784,
+      "C": -8.66025403784
+     },
+     "torque": 0.664646245035,
+     "flux_linkage": {
+      "A": 0.00906722433663,
+      "B": -0.0017414313637,
+      "C": -0.00679192080133
+     }
+    }
+   ],
+   "nodes": 32298
   }
  }
 }
