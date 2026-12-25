@@ -1,8 +1,7 @@
 # Architecture
 
 How Pole-Craft fits together, for anyone who wants to read or change the
-code. It describes the repository, which can be ahead of the latest
-release.
+code. It can be ahead of the latest release.
 
 What works today: a design file is loaded and checked, turned into geometry,
 meshed, and the magnetic field is solved with steel that saturates, at any
@@ -88,9 +87,8 @@ works with regions, materials, coils and magnets only.
 - `polecraft/core/winding.py`: the repeating slice, the coil layout of a
   tooth-wound three-phase winding and its winding factor, and its slot
   fill, turn length, resistance and end-turn inductance.
-- `polecraft/core/mesh.py`: the mesher. It is the only module that uses
-  Gmsh, imported only when a mesh is asked for. The thin band of
-  air between stator and rotor is built here, not by Gmsh.
+- `polecraft/core/mesh.py`: the mesher, the only module that uses Gmsh. The
+  thin band of air between stator and rotor is built here, not by Gmsh.
 - `polecraft/core/motion.py`: turning the rotor, joining only the band
   again, and stepping through rotor angles with warm starts.
 - `polecraft/core/materials.py`: reluctivity against flux density, from a
@@ -98,16 +96,14 @@ works with regions, materials, coils and magnets only.
   `polecraft/data/materials/`, one per steel, magnet or conductor;
   M270-35A, with loss data, is from a maker's brochure.
 - `polecraft/core/problem.py`: the `Problem` the solver is given, built for
-  a machine or by hand for solver tests. It also says where the windings and the air gap are, for the
-  results.
+  a machine or by hand for solver tests. It also says where the
+  windings and the air gap are.
 - `polecraft/core/solver.py`: the field solve. It takes a `Problem` and
   nothing else.
 - `polecraft/core/compute.py`: the heavy arithmetic. The solver hands its
   sparse linear systems to it by the name of a solver, so that a faster one
-  can be added in one place, and it builds the matrix without working out
-  again which entries it has. The solution says how its time was spent.
-  SciPy's solver is the default. PARDISO, when named, and a GPU, for
-  batches it does faster, are optional.
+  can be added in one place. SciPy's solver is the default. PARDISO, when
+  named, and a GPU, for batches it does faster, are optional.
 - `polecraft/core/post.py`: results from a solved field. Torque comes from
   the Maxwell stress in the band of air between stator and rotor, and flux
   linkage from the potential over the coil sides. It also gives the gap,
@@ -123,14 +119,13 @@ contract they follow in `polecraft/machines/base.py`. The machines are
 `qdd_outer` (`polecraft/machines/qdd_outer.py`) and `qdd_inner`
 (`polecraft/machines/qdd_inner.py`). The table that
 maps a design file's `type` to a machine is in
-`polecraft/machines/__init__.py`, and it is the only place where a machine
-type is named.
+`polecraft/machines/__init__.py`, the only place where a machine type is
+named. Other installed packages can add types (see below).
 
 **`polecraft/studies/`** holds calculations over many solves, one module
 each: cogging, back-EMF, loaded torque, inductance, copper and core loss,
 flux map, torque-speed, efficiency, saturation, demagnetisation,
-mechanical, end effect, stall heating, sweeps and reports. A study calls
-the solver.
+mechanical, end effect, stall heating, sweeps and reports.
 
 Three rules keep these apart:
 
@@ -197,7 +192,20 @@ it and by the number of slices in the machine.
    `tests/machines/test_machine_contract.py` and `tests/test_cli.py`.
 
 Nothing in `polecraft/core/` should need to change. If it does, the contract
-is missing something, and that is worth raising as an issue first.
+is missing something: raise an issue first.
+
+A machine can also live in a package of its own. Do steps 1 and 2 there and
+name the class in that package's `pyproject.toml`:
+
+```
+[project.entry-points."polecraft.machines"]
+my_motor = "my_package.my_module:MyMotor"
+```
+
+Then `type: my_motor` works in a design file. Built-in names cannot be
+replaced, and a class that breaks the contract is refused.
+The end-effect study also reads `air_gap_mm` and `magnet.thickness_mm` from
+the parameters.
 
 ## Out of scope
 
@@ -205,7 +213,5 @@ is missing something, and that is worth raising as an issue first.
 - A graphical interface.
 - Three-dimensional field solving inside this package. A check against an
   external 3D solver is planned for later.
-- Gear tooth strength and gear life. A later gear module will treat the
-  gearbox as ratios, losses and inertias only.
-- Replacing a general-purpose finite-element package. The aim is fast,
-  scriptable comparison of motor designs.
+- Gear tooth strength and gear life.
+- Replacing a general-purpose finite-element package.

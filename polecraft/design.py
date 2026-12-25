@@ -20,7 +20,12 @@ from typing import Any
 import yaml
 
 from polecraft.core.winding import MAX_PACKING, combination_problem, slot_fill
-from polecraft.machines import machine_for, machine_types, parameters_class
+from polecraft.machines import (
+    MachinePluginError,
+    machine_for,
+    machine_types,
+    parameters_class,
+)
 from polecraft.machines.base import MachineParameters
 from polecraft.units import MM, mm
 from polecraft.validation import DesignError, Problem, Section, StrictLoader
@@ -225,8 +230,16 @@ def design_from_dict(data: Any, source: str | None = None) -> Design:
             )
             # Without a known type there is no telling which fields belong here.
             root.ignore("geometry")
+        except MachinePluginError as error:
+            problems.append(Problem("type", str(error)))
+            root.ignore("geometry")
         else:
+            before = len(problems)
             geometry = parameters.from_section(root.section("geometry"))
+            if geometry is None and len(problems) == before:
+                problems.append(
+                    Problem("geometry", f"machine type {machine_type!r} gave no dimensions")
+                )
 
     block = root.section("axial")
     axial = dict(
