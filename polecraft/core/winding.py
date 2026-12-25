@@ -24,6 +24,8 @@ from typing import TYPE_CHECKING, Sequence
 import numpy as np
 from numpy.typing import NDArray
 
+from polecraft.units import mm
+
 if TYPE_CHECKING:
     from polecraft.core.materials import Conductor
     from polecraft.machines.base import Machine
@@ -404,17 +406,16 @@ def phase_winding(machine: Machine, conductor: Conductor | None = None) -> Phase
     shape = machine.coil_shape()
     coils = concentrated_winding(design.slots, design.poles)
     per_phase = sum(1 for coil in coils if coil.phase == "A")
-    mm = 1e-3
     overhang = design.axial.end_winding_overhang_mm
     insulated = winding.insulated_diameter_mm
     return PhaseWinding(
         series_turns=winding.turns_per_coil * per_phase,
         strands=winding.parallel_strands,
-        wire_diameter=winding.wire_diameter_mm * mm,
+        wire_diameter=mm(winding.wire_diameter_mm),
         turn_length=mean_turn_length(
             shape,
-            design.axial.stack_length_mm * mm,
-            None if overhang is None else overhang * mm,
+            mm(design.axial.stack_length_mm),
+            None if overhang is None else mm(overhang),
         ),
         conductor=conductor,
         temperature=winding.temperature_C,
@@ -423,8 +424,8 @@ def phase_winding(machine: Machine, conductor: Conductor | None = None) -> Phase
             shape,
             winding.turns_per_coil,
             winding.parallel_strands,
-            winding.wire_diameter_mm * mm,
-            None if insulated is None else insulated * mm,
+            mm(winding.wire_diameter_mm),
+            None if insulated is None else mm(insulated),
         ),
     )
 
@@ -750,8 +751,8 @@ def end_winding_inductance(machine: Machine, grid: tuple[int, int] = (4, 12)) ->
     coils = sum(1 for coil in concentrated_winding(design.slots, design.poles) if coil.phase == "A")
     one = end_turn_inductance(
         shape,
-        design.axial.stack_length_mm * 1e-3,
-        None if overhang is None else overhang * 1e-3,
+        mm(design.axial.stack_length_mm),
+        None if overhang is None else mm(overhang),
         grid,
     )
     scale = coils * turns**2

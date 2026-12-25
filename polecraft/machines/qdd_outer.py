@@ -25,9 +25,9 @@ from polecraft.core.geometry import (
 )
 from polecraft.core.winding import Coil, CoilShape, concentrated_winding
 from polecraft.machines.base import Machine
+from polecraft.units import MM  # design files are in millimetres, geometry in metres
 from polecraft.validation import Problem, Section
 
-MM = 1e-3  # design files are in millimetres, geometry in metres
 
 MAGNETISATIONS = ("parallel", "radial")
 

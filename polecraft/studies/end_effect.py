@@ -49,6 +49,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from polecraft.core.solver import assemble_stiffness, shape_gradients, solve_linear
+from polecraft.units import mm
 
 if TYPE_CHECKING:
     from polecraft.machines.base import Machine
@@ -208,11 +209,10 @@ def end_effect(machine: Machine, relative_permeability: float = 1.05) -> EndEffe
     factor depends on it only a little.
     """
     design = machine.design
-    mm = 1e-3
     return end_factor(
-        stack_length=design.axial.stack_length_mm * mm,
-        gap=design.geometry.air_gap_mm * mm,
-        magnet_thickness=design.geometry.magnet.thickness_mm * mm,
+        stack_length=mm(design.axial.stack_length_mm),
+        gap=mm(design.geometry.air_gap_mm),
+        magnet_thickness=mm(design.geometry.magnet.thickness_mm),
         relative_permeability=relative_permeability,
-        magnet_overhang=design.axial.magnet_overhang_mm * mm,
+        magnet_overhang=mm(design.axial.magnet_overhang_mm),
     )

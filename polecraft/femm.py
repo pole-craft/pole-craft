@@ -26,6 +26,7 @@ import numpy as np
 
 from polecraft.core.materials import AIR, COPPER, MU0, BHCurve, LinearMaterial, Magnet, Material
 from polecraft.core.problem import part_materials
+from polecraft.units import mm
 
 if TYPE_CHECKING:
     from polecraft.core.geometry import Edge, Geometry, Region
@@ -375,7 +376,7 @@ def read_results(path: str | Path) -> list[dict]:
     for row in rows[:-1]:
         key = row[0]
         if key == "radius_mm":
-            radius = float(row[1]) * 1e-3
+            radius = mm(float(row[1]))
         elif key == "case":
             cases.append({"rotor_angle": 0.0, "current": {}, "flux_linkage": {}, "b": []})
         elif not cases:

@@ -22,6 +22,7 @@ import yaml
 from polecraft.core.winding import MAX_PACKING, combination_problem, slot_fill
 from polecraft.machines import machine_for, machine_types, parameters_class
 from polecraft.machines.base import MachineParameters
+from polecraft.units import MM, mm
 from polecraft.validation import DesignError, Problem, Section, StrictLoader
 
 FORMAT_VERSION = 1
@@ -374,19 +375,18 @@ def _check_slot_fill(design: Design, warnings: list[Problem]) -> list[Problem]:
     except NotImplementedError:
         return []  # this machine does not describe its coils
     winding = design.winding
-    mm = 1e-3
     fill = slot_fill(
         shape,
         winding.turns_per_coil,
         winding.parallel_strands,
-        winding.wire_diameter_mm * mm,
-        None if winding.insulated_diameter_mm is None else winding.insulated_diameter_mm * mm,
+        mm(winding.wire_diameter_mm),
+        None if winding.insulated_diameter_mm is None else mm(winding.insulated_diameter_mm),
     )
     wires = (
         f"{winding.turns_per_coil} turns of {winding.parallel_strands} x "
         f"{winding.wire_diameter_mm:g} mm wire"
     )
-    area = f"{fill.side_area / mm**2:.3g} mm2"
+    area = f"{fill.side_area / MM**2:.3g} mm2"
     if not fill.fits:
         measure = (
             "insulated"

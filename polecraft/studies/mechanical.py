@@ -37,6 +37,7 @@ import numpy as np
 
 from polecraft.core.geometry import Region
 from polecraft.core.winding import PhaseWinding, phase_winding, wire_area
+from polecraft.units import mm
 
 if TYPE_CHECKING:
     from polecraft.core.materials import Conductor
@@ -140,7 +141,7 @@ def mechanical(
     design = machine.design
     geometry = machine.build_geometry(full=True)
     stack = geometry.stack_length
-    magnet_length = stack + 2.0 * design.axial.magnet_overhang_mm * 1e-3
+    magnet_length = stack + 2.0 * mm(design.axial.magnet_overhang_mm)
     # The rotor yoke carries the magnets' flux, so it runs as far as they do.
     steel_lengths = {
         False: stack * design.steel.stator_factor,

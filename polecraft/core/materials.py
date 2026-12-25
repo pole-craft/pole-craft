@@ -24,6 +24,7 @@ from numpy.typing import ArrayLike, NDArray
 from scipy.interpolate import PchipInterpolator
 from scipy.optimize import nnls
 
+from polecraft.units import mm
 from polecraft.validation import StrictLoader
 
 # Permeability of free space in H/m. The classical value, as FEMM uses; the
@@ -972,7 +973,7 @@ def load_core_loss(name: str) -> CoreLossData:
             )
         tables[float(frequency)] = (step * np.arange(1, loss.size + 1), loss)
     return CoreLossData(
-        thickness=_number(data, "thickness_mm", name) * 1e-3,
+        thickness=mm(_number(data, "thickness_mm", name)),
         density=_number(data, "density_kg_m3", name),
         resistivity=_number(data, "resistivity_ohm_m", name),
         tables=tables,

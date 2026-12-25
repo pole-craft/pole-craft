@@ -18,6 +18,7 @@ releases.
 
 ### Changed
 
+- Millimetres and degrees in design files are converted to metres and radians in one place, `polecraft.units` (`mm`, `deg`, `to_mm`, `to_deg`, `MM`, `DEG`), which the machine, the winding, the studies, the material loader and the FEMM script writer use; a test fails if a module defines a factor of its own. No result changes.
 - FEMM scripts give a steel the points of its curve beyond the table when the table ends well short of air's slope, as the library's M270-35A does at 1.8 T. FEMM carries a table's last segment on as a straight line, so with the table alone it modelled a steel that never saturates, and at 40 A its torque was 3.8 % (12s10p) and 5.4 % (36s42p) above ours for want of the same steel. Tables that already end nearly as soft as air, such as the placeholder, are written as before.
 - GIF frames take their 256 colours by maximum coverage instead of median cut, so thin curves keep their colours; in a frame of the example motor the field's colours moved by at most 12 of 255 (25 before).
 
