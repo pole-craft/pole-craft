@@ -156,6 +156,7 @@ def test_torque_constant_is_one_and_a_half_times_the_back_emf_constant(machine, 
 
 
 def test_cogging_torque_has_no_mean(machine) -> None:
+    pytest.importorskip("gmsh", reason="meshing needs the optional Gmsh package")
     from polecraft.core.mesh import build_mesh
     from polecraft.studies.cogging import cogging_period, cogging_torque
 
