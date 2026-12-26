@@ -19,8 +19,8 @@ other programs and from measured motors. Read it before you rely on a number.
 
 - Surface-magnet motors only, outer rotor (`qdd_outer`) or inner rotor
   (`qdd_inner`). Other types can be added by a
-  [plug-in](architecture.md). The inner-rotor type and plug-ins are in the
-  development version and not yet in a release.
+  [plug-in](architecture.md), which needs `coil_shape` for the report and the
+  winding studies.
 - A three-phase winding with a coil on every tooth, in star or delta. The coils
   of a phase are all in series: parallel branches cannot be described.
 - Teeth with parallel sides and slots with an opening. A closed slot cannot be

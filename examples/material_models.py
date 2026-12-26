@@ -7,9 +7,9 @@ The solver works with reluctivity, H / B, the inverse of permeability. For
 air and magnets it is constant. For steel it rises with the flux density as
 the steel saturates, and comes from a BH table or from a formula.
 
-The one steel in the library so far, generic_35A_placeholder, is a
-placeholder: its table is worked out from a formula and is not data for any
-real steel. The magnet below is a stand-in too.
+The steel shown here, generic_35A_placeholder, is a placeholder: its table
+is worked out from a formula and is not data for any real steel. The library
+also holds measured data for a real steel. The magnet below is a stand-in too.
 """
 
 import numpy as np

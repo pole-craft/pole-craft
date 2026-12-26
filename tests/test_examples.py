@@ -20,6 +20,7 @@ EXAMPLES = {
     "mesh_a_design.py": True,
     "motor_over_a_cycle.py": True,
     "picture_of_the_field.py": True,
+    "qdd_motor_start_to_finish.py": True,
     "slice_against_whole_machine.py": True,
     "solve_a_motor.py": True,
     "sweep_a_design.py": True,

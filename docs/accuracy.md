@@ -91,4 +91,4 @@ to show how far its own results are settled.
 - Core loss, efficiency, demagnetisation and the end-effect correction:
   FEMM's magnetostatic solve does not give them in a comparable form.
 
-Made on 2026-12-25 with Pole-Craft 0.0.6, Python 3.11.5, on Windows 10, in 60 s.
+Made on 2026-12-26 with Pole-Craft 0.1.0, Python 3.11.5, on Windows 10, in 62 s.

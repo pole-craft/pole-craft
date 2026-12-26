@@ -202,4 +202,4 @@ place of 1.0 mm moves the back-EMF by 0.3 % and the inductance by up to 11 %.
   and its drawing.
 - Losses, efficiency and temperatures.
 
-Made on 2026-12-26 with Pole-Craft 0.0.6, Python 3.11.5, on Windows 10, in 102 s.
+Made on 2026-12-26 with Pole-Craft 0.1.0, Python 3.11.5, on Windows 10, in 103 s.

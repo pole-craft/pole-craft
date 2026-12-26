@@ -2,10 +2,16 @@
 
 All notable changes to Pole-Craft are listed here, newest first. Version
 numbers follow [semantic versioning](https://semver.org); while the version
-is 0.0.x the design-file format and the Python interface may change between
+is below 1.0 the design-file format and the Python interface may change between
 releases.
 
-## [Unreleased]
+## [0.1.0] - 2026-12-26
+
+The first validated release. Outer- and inner-rotor surface-magnet motors,
+with the accuracy of the 2D solution stated against FEMM, the results set
+beside six built and published motors and a U8-class one, and the known
+differences written down. There is still no real magnet grade, so the
+numbers show how the tool behaves, not how a motor performs.
 
 ### Added
 
@@ -13,18 +19,41 @@ releases.
 - `polecraft animate --sweep current --to A` and `--sweep advance --to DEGREES` (and `animate_sweep`) hold the rotor at `--start` and step the current or its advance instead of turning the rotor: a current ramp shows the steel saturating, with the torque per ampere falling, and an advance sweep the magnets' field being weakened. The strip shows the torque at that rotor angle and the flux linked by each phase against the value swept.
 - With no current, the waveform strip warns (`CoarseMeshWarning`) when the mesh has fewer than 10 node spacings around the air gap in a cogging period, as the cogging study does.
 
-- A benchmark suite against FEMM 4.2 (`tests/test_benchmark_suite.py`, cases in `tests/benchmark_suite.py`): static torque, phase flux linkage, air-gap field, back-EMF, magnet flux, d- and q-axis inductance, cogging torque and the torque over a cycle at 10 A, for both example designs, with the placeholder steel and with the library's M270-35A curve, each with a stated tolerance. `docs/accuracy.md` lists every case with both programs' values, the gap and the tolerance, written by `benchmarks/accuracy.py`. New FEMM results for the 12-slot 10-pole example, the loaded torque of both designs and the library steel are in `tests/data/femm/benchmarks.json`, made by `make_benchmarks.py` beside it.
+- A benchmark suite against FEMM 4.2 (`tests/test_benchmark_suite.py`, cases in `tests/benchmark_suite.py`): static torque, phase flux linkage, air-gap field, back-EMF, magnet flux, d- and q-axis inductance, cogging torque and the torque over a cycle at 10 A, for both example designs, with the placeholder steel, and static torque also with the library's M270-35A curve (not every quantity on every design), each with a stated tolerance except the reference motor's loaded ripple. `docs/accuracy.md` lists every case with both programs' values, the gap and the tolerance, written by `benchmarks/accuracy.py`. New FEMM results for the 12-slot 10-pole example, the loaded torque of both designs and the library steel are in `tests/data/femm/benchmarks.json`, made by `make_benchmarks.py` beside it.
 - `BHCurve.table_with_tail()`: the BH table followed by points along the curve's law beyond it.
-- Inner-rotor surface-magnet motors: `type: qdd_inner` in a design file (`polecraft/machines/qdd_inner.py`), with the example `designs/qdd_inner_12s10p.yaml`. The `geometry` block gives the stator's outer diameter and then the layers working inwards: stator yoke, slot, tooth tip, air gap, magnet and rotor yoke; the teeth are parallel-sided and point at the rotor, and the design is checked for parts that do not fit, as the outer-rotor one is. The mesher, the solver, the studies, the commands and the FEMM script writer are unchanged: they work from the machine's regions and phase currents. Six comparisons with FEMM on the example join the benchmark suite (static torque at 10 and 40 A, phase flux linkage, back-EMF and the mean torque over a cycle); the gaps are 0.003 % to 0.30 %.
+- Inner-rotor surface-magnet motors: `type: qdd_inner` in a design file (`polecraft/machines/qdd_inner.py`), with the example `designs/qdd_inner_12s10p.yaml`. The `geometry` block gives the stator's outer diameter and then the layers working inwards: stator yoke, slot, tooth tip, air gap, magnet and rotor yoke; the teeth are parallel-sided and point at the rotor, and the design is checked for parts that do not fit, as the outer-rotor one is. The mesher, the solver, the studies, the commands and the FEMM script writer are unchanged: they work from the machine's regions and phase currents. Six comparisons with FEMM on the example join the benchmark suite (static torque at 10 and 40 A, phase flux linkage, back-EMF and the mean torque over a cycle); the gaps are 0.003 % to 0.29 %.
 - A comparison with published motors (`docs/published_motors.md`, cases in `tests/published_suite.py`, checked by `tests/test_published_suite.py`): six motors that others designed, built and tested (four inner-rotor 12-slot motors from two University of Sheffield theses, the 12-slot 10-pole motor of Ishak, Zhu and Howe 2005, and a 27-slot 18-pole outer-rotor motor from a Delft thesis), modelled from the published dimensions, with the authors' stated magnet and an assumed steel. The back-EMF is within 2.9 % of the authors' own 2D models and within 7 % of their measurements; the torque of the inner-rotor motors within 3.7 % and 6.4 %. Ten of the 45 comparisons are reported without a tolerance, with the reason for each; the inductance of the 2005 motor (ours 28 to 36 % lower) and the torque of the outer-rotor motor (ours 10.7 % above the thesis's model) are not explained. The design files and the published numbers are in `tests/data/published/`; `benchmarks/published.py` writes the page.
 - Machine types from other installed packages: an entry point in the group `polecraft.machines` that names a `Machine` subclass makes its name a `type` for design files. The class is imported only when a design names it, and is checked against the machine contract first; one that cannot be loaded or does not follow it is refused with the reason and the package's name (`MachinePluginError`). Built-in names cannot be replaced: such an entry point is ignored with a `MachinePluginWarning`. `docs/architecture.md` says how to write one.
+- An example, `examples/qdd_motor_start_to_finish.py`: the worked example as one script.
 - A quick start (`docs/quick_start.md`), a worked example that takes the 36-slot, 42-pole motor from its design file to a torque-speed curve (`docs/worked_example.md`), and a page of limitations and known differences (`docs/limitations.md`). The tests run the quick start's commands and the worked example's code, and compare what it prints with the page. The architecture document now names every top-level module and command.
 
 ### Changed
 
 - Millimetres and degrees in design files are converted to metres and radians in one place, `polecraft.units` (`mm`, `deg`, `to_mm`, `to_deg`, `MM`, `DEG`), which the machine, the winding, the studies, the material loader and the FEMM script writer use; a test fails if a module defines a factor of its own. No result changes.
-- FEMM scripts give a steel the points of its curve beyond the table when the table ends well short of air's slope, as the library's M270-35A does at 1.8 T. FEMM carries a table's last segment on as a straight line, so with the table alone it modelled a steel that never saturates, and at 40 A its torque was 3.8 % (12s10p) and 5.4 % (36s42p) above ours for want of the same steel. Tables that already end nearly as soft as air, such as the placeholder, are written as before.
+- FEMM scripts give a steel the points of its curve beyond the table when the table ends well short of air's slope, as the library's M270-35A does at 1.8 T. FEMM carries a table's last segment on as a straight line, so with the table alone it modelled a steel that never saturates, and at 40 A its torque differed from ours by 3.8 % (12s10p) and 5.4 % (36s42p) of its value for want of the same steel. Tables that already end nearly as soft as air, such as the placeholder, are written as before.
 - GIF frames take their 256 colours by maximum coverage instead of median cut, so thin curves keep their colours; in a frame of the example motor the field's colours moved by at most 12 of 255 (25 before).
+
+### Known limits
+
+- No real magnet grade: the library's magnet is a placeholder without
+  demagnetisation data. `polecraft solve` also uses a stand-in steel.
+- 2D. The end-effect factor is rough, is applied to no result, and with magnet
+  overhang can be far too high (1.18 for one published motor).
+- Differences from measured motors that are not explained: against the
+  U8-class motor the torque constant falls much less at peak current and the
+  inductance is about twice the measured value; one published motor's
+  inductance is well below, and another's torque about a tenth above, the
+  authors' figures (`docs/published_motors.md`, `docs/u8_comparison.md`).
+- Core loss, efficiency, demagnetisation and the end-effect correction have not
+  been compared with FEMM or with measurements.
+- The cogging torque of the 36-slot, 42-pole motor does not settle with the
+  mesh. Cogging in general is far more sensitive than torque.
+- A plug-in machine needs `coil_shape` for `polecraft report` and the winding
+  studies; without it the command ends in a traceback.
+- `skew_deg` is read from the design file and used by no calculation.
+- The full list, with the limits of losses, heat and windings, is in
+  `docs/limitations.md`. The limits of 0.0.6 on sweep stores, delta windings,
+  MP4 output and the GPU path still hold.
 
 ## [0.0.6] - 2026-12-16
 
@@ -739,6 +768,7 @@ does not report torque, back-EMF or losses.
 - Meshing cannot be interrupted part-way; Ctrl-C takes effect when the mesher
   returns.
 
+[0.1.0]: https://github.com/pole-craft/pole-craft/releases/tag/v0.1.0
 [0.0.6]: https://github.com/pole-craft/pole-craft/releases/tag/v0.0.6
 [0.0.5]: https://github.com/pole-craft/pole-craft/releases/tag/v0.0.5
 [0.0.4]: https://github.com/pole-craft/pole-craft/releases/tag/v0.0.4

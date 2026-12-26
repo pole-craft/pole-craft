@@ -5,6 +5,8 @@ import io
 import re
 import shlex
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -101,6 +103,17 @@ def test_worked_example_prints_what_the_page_shows(tmp_path, monkeypatch) -> Non
             assert_same_output(shown, printed.getvalue())
         else:
             assert printed.getvalue() == ""
+
+
+def test_example_script_prints_what_the_page_shows(tmp_path) -> None:
+    pytest.importorskip("gmsh", exc_type=ImportError)
+    shown = "".join(blocks(page("worked_example.md"), "text"))
+    done = subprocess.run(
+        [sys.executable, str(ROOT / "examples" / "qdd_motor_start_to_finish.py")],
+        cwd=tmp_path, capture_output=True, text=True,
+    )
+    assert done.returncode == 0, done.stderr
+    assert_same_output(shown, done.stdout)
 
 
 def test_new_pages_are_linked_and_link_to_files_that_exist() -> None:

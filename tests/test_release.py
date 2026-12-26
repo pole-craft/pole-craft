@@ -143,7 +143,7 @@ def test_gmsh_is_only_an_optional_dependency(project: dict) -> None:
 
 def test_source_distribution_includes_tests_and_designs(repo_root: Path) -> None:
     lines = (repo_root / "MANIFEST.in").read_text(encoding="utf-8").splitlines()
-    for wanted in ("graft tests", "graft designs", "include CHANGELOG.md"):
+    for wanted in ("graft tests", "graft designs", "graft benchmarks", "include CHANGELOG.md"):
         assert wanted in lines
     # Compiled files carry the path of the machine that made them.
     assert "global-exclude *.py[cod]" in lines
@@ -154,7 +154,7 @@ def test_readme_says_how_to_install_and_test(repo_root: Path) -> None:
     assert 'pip install "polecraft[mesh]"' in text
     assert 'pip install -e ".[dev,mesh]"' in text
     assert "\npytest\n" in text
-    assert "may change between 0.0.x versions" in text
+    assert "may change between 0.x versions" in text
 
 
 def test_readme_install_section_leads_with_the_mesh_extra(

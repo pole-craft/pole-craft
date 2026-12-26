@@ -15,6 +15,9 @@ holds the design file. It needs the mesher (`pip install "polecraft[mesh]"`) and
 version 0.0.6 or newer. It takes under a minute on a laptop. Numbers can differ
 slightly from those shown, because the mesher does on different systems.
 
+The same steps as one script:
+[qdd_motor_start_to_finish.py](../examples/qdd_motor_start_to_finish.py).
+
 ## 1. The design and its winding
 
 ```python
