@@ -1,0 +1,61 @@
+# 27-slot, 18-pole outer-rotor motor (Machine B of Vu Xuan 2012).
+#
+# Source: H. Vu Xuan, PhD thesis, Delft University of Technology, 2012, tables 2.4 and 9.3.
+# Only numbers are taken from it. Each dimension below says where it comes
+# from: "stated" is printed in a table or the text, "drawing" is printed on a
+# dimensioned drawing, "derived" follows from those, and "estimate" is ours.
+#
+# Each phase has 9 coils in 3 parallel branches of 3. The coils are held in
+# series here; the comparison divides the back-EMF by 3 and gives each coil a
+# third of the terminal current.
+# The thesis gives the tooth's height as 15 mm and leaves 3 mm of the stator's
+# radius unexplained; its drawing of the model shows that to be the tooth tip.
+format_version: 1
+type: qdd_outer
+slots: 27
+poles: 18
+
+# Cross-section, from the outside in.
+geometry:
+  air_gap_mm: 2.0                 # stated
+  rotor:
+    outer_diameter_mm: 170        # stated (without the flywheel)
+    yoke_thickness_mm: 3.0        # stated
+  magnet:
+    thickness_mm: 2.0             # stated
+    arc_fraction: 0.7162          # stated: magnets 20 mm wide on their face at R 80 (0.72 in the text)
+    magnetisation: radial         # stated
+  stator:
+    tooth_width_mm: 5.0           # stated
+    slot_opening_mm: 6.0          # stated
+    tooth_tip_height_mm: 2.0      # scaled from the drawing of the model
+    tooth_tip_taper_mm: 2.0       # scaled from the drawing of the model
+    slot_depth_mm: 14.0           # derived: tip at R 74 down to the yoke at R 60
+    yoke_thickness_mm: 10.0       # stated; the bore is 100 mm
+
+axial:
+  stack_length_mm: 35             # stated
+  magnet_overhang_mm: 5           # stated: magnets 45 mm long on a 35 mm stack
+  skew_deg: 0
+  end_winding_overhang_mm: null   # not given; estimated from the slot geometry
+
+magnet:
+  material: NdFeB                 # Br 1.2 T, relative permeability 1.05: stated
+  temperature_C: 20               # the stated remanence is used as it is
+
+winding:
+  wire_diameter_mm: 0.7            # stated
+  insulated_diameter_mm: null
+  turns_per_coil: 57              # stated
+  parallel_strands: 1
+  conductor: copper
+  connection: star                # stated
+  temperature_C: 20
+
+steel:
+  stator: M270-35A                # assumed: the thesis plots its steel's curve but names no grade
+  rotor: M270-35A
+  stator_laminated: true
+  stacking_factor: 0.97           # assumed, a usual value; not given
+  rotor_laminated: false           # a solid yoke: the thesis gives it a conductivity of its own
+  rotor_stacking_factor: null

@@ -1,0 +1,59 @@
+# 12-slot, 10-pole inner-rotor motor, every tooth wound (Machine A of Ishak, Zhu and Howe 2005).
+#
+# Source: D. Ishak, Z. Q. Zhu and D. Howe, IEEE Trans. Industry Applications 41(2), 2005, table I;
+# and their IEEE Trans. Magnetics 41(9), 2005, table I (the same motor, there Motor I).
+# Only numbers are taken from it. Each dimension below says where it comes
+# from: "stated" is printed in a table or the text, "drawing" is printed on a
+# dimensioned drawing, "derived" follows from those, and "estimate" is ours.
+#
+# The papers do not give the height of the tooth tip. It is scaled from
+# their figure 1(a): about 2.9 mm from the bore to the slot, within 0.2 mm.
+format_version: 1
+type: qdd_inner
+slots: 12
+poles: 10
+
+# Cross-section, from the outside in.
+geometry:
+  air_gap_mm: 1.0                 # stated
+  stator:
+    outer_diameter_mm: 100        # stated
+    yoke_thickness_mm: 3.7        # stated
+    slot_depth_mm: 14.9           # derived: yoke at R 46.3 down to the tip at R 31.4
+    tooth_width_mm: 7.1           # stated
+    tooth_tip_taper_mm: 1.9       # estimate: the 2.9 mm of the figure, less the edge below
+    tooth_tip_height_mm: 1.0      # estimate
+    slot_opening_mm: 2.0          # stated
+  magnet:
+    thickness_mm: 3.0             # stated
+    arc_fraction: 0.9492          # stated: pole arc 17 mm of a pole pitch of 17.91 mm
+    magnetisation: parallel       # stated
+  rotor:
+    yoke_thickness_mm: 9.2        # estimate: shaft at about R 15.3 on the figure
+
+axial:
+  stack_length_mm: 50             # stated
+  magnet_overhang_mm: 0
+  skew_deg: 0
+  end_winding_overhang_mm: null   # not given; estimated from the slot geometry
+
+magnet:
+  material: NdFeB                 # Br 1.2 T, relative permeability 1.05: stated
+  temperature_C: 20               # the stated remanence is used as it is
+
+winding:
+  wire_diameter_mm: 1.17           # derived from the stated current densities; used by none of the compared results
+  insulated_diameter_mm: null
+  turns_per_coil: 33              # derived: 132 series turns a phase (stated) over 4 coils
+  parallel_strands: 1
+  conductor: copper
+  connection: star                # not given; the phases are tested singly or in pairs
+  temperature_C: 20
+
+steel:
+  stator: M270-35A                # assumed: the papers name no steel
+  rotor: M270-35A
+  stator_laminated: true
+  stacking_factor: 0.97           # assumed, a usual value; not given
+  rotor_laminated: true
+  rotor_stacking_factor: 0.97     # assumed

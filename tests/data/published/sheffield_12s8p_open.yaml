@@ -1,0 +1,58 @@
+# 12-slot, 8-pole inner-rotor motor with open slots (Liu 2019, chapter 2).
+#
+# Source: Y. Liu, PhD thesis, University of Sheffield, 2019, tables 2.5, 3.4 and 6.4
+# and the dimensioned drawings of appendix C.
+# Only numbers are taken from it. Each dimension below says where it comes
+# from: "stated" is printed in a table or the text, "drawing" is printed on a
+# dimensioned drawing, "derived" follows from those, and "estimate" is ours.
+#
+# The teeth have no tips: the 8 mm tooth runs straight to the bore.
+format_version: 1
+type: qdd_inner
+slots: 12
+poles: 8
+
+# Cross-section, from the outside in.
+geometry:
+  air_gap_mm: 1.0                 # derived: bore radius 28.5 less magnet radius 27.5, both on the drawings
+  stator:
+    outer_diameter_mm: 100        # stated, and R 50.00 on the drawing
+    yoke_thickness_mm: 4.2        # drawing: R 50.00 less the slot bottom at R 45.80
+    slot_depth_mm: 16.300         # derived: slot bottom R 45.80 down to where the tip meets the tooth
+    tooth_width_mm: 8.0           # drawing
+    tooth_tip_taper_mm: 0                 # no tip
+    tooth_tip_height_mm: 1                # no tip: a length of the straight tooth
+    slot_opening_mm: 6.879          # derived: the slot's width at the bore, between 8 mm teeth (13.86 degrees)
+  magnet:
+    thickness_mm: 3.0             # stated, and R 27.50 less R 24.50 on the drawing
+    arc_fraction: 0.8611            # stated: pole arc 155 electrical degrees
+    magnetisation: parallel       # assumed: the direction is not given
+  rotor:
+    yoke_thickness_mm: 14.5       # drawing: R 24.50 less the shaft hole at R 10.00
+
+axial:
+  stack_length_mm: 50             # stated
+  magnet_overhang_mm: 0
+  skew_deg: 0
+  end_winding_overhang_mm: null   # not given; estimated from the slot geometry
+
+magnet:
+  material: NdFeB                 # Br 1.2 T, relative permeability 1.05: stated
+  temperature_C: 20               # the stated remanence is used as it is
+
+winding:
+  wire_diameter_mm: 0.8            # estimate: not given, and used by none of the compared results
+  insulated_diameter_mm: null
+  turns_per_coil: 46              # derived: 184 turns a phase (stated) over 4 coils in series
+  parallel_strands: 1
+  conductor: copper
+  connection: star                # the phase ends are brought out; star in Wu's test circuit
+  temperature_C: 20
+
+steel:
+  stator: M270-35A                # assumed: the sources say only "M300" (Wu) or nothing (Liu), with no curve
+  rotor: M270-35A
+  stator_laminated: true
+  stacking_factor: 0.97           # assumed, a usual value; not given
+  rotor_laminated: true
+  rotor_stacking_factor: 0.97     # assumed

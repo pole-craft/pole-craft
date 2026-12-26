@@ -1,0 +1,174 @@
+# Published figures for the motors of docs/published_motors.md.
+#
+# Only numbers are kept here; nothing else is copied from the sources.
+# "fe" is the authors' own 2D finite-element result, "measured" their
+# test on the prototype, "analytical" their analytical model.
+#
+# How each number was obtained:
+#   stated    printed in a table or in the text
+#   bar       height of a bar in a harmonic spectrum, read from the PDF's
+#             vector graphics, axes scaled from the tick marks
+#   curve     worked out from the points of a plotted curve, read the same
+#             way (vector graphics), or by tracing a scanned figure (raster)
+# Every value was read twice, independently, and the two readings compared.
+
+sources:
+  liu2019: >-
+    Y. Liu, Investigation of Magnetic Gearing Effect in Fractional Slot and
+    Vernier Permanent Magnet Synchronous Machines, PhD thesis, University of
+    Sheffield, 2019
+  wu2015: >-
+    D. Wu, Effect of Magnetic Saturation in Fractional Slot PM Machines with
+    Particular Reference to Terminal Voltage Distortion, PhD thesis,
+    University of Sheffield, 2015
+  ishak2005: >-
+    D. Ishak, Z. Q. Zhu and D. Howe, Permanent-magnet brushless machines with
+    unequal tooth widths and similar slot and pole numbers, IEEE Trans.
+    Industry Applications 41(2), 584-590, 2005; with their Eddy-current loss
+    in the rotor magnets of permanent-magnet brushless machines having a
+    fractional number of slots per pole, IEEE Trans. Magnetics 41(9),
+    2462-2469, 2005
+  vu2012: >-
+    H. Vu Xuan, Modeling of Exterior Rotor Permanent Magnet Machines with
+    Concentrated Windings, PhD thesis, Delft University of Technology, 2012
+
+motors:
+  # 12 slots, 8 poles, semi-closed slots. The stator and rotor drawings of
+  # the two theses are the same (Liu appendix C, Wu appendix E): one design,
+  # built and measured twice. Wu calls it Machine B.
+  sheffield_12s8p:
+    emf_100rpm:           # phase back-EMF fundamental, V peak
+      source: liu2019, figure 3.11(d)
+      how: bar
+      fe: 4.7113
+      measured: 4.5077
+    emf_400rpm:
+      source: wu2015, figure 6.46(d)
+      how: bar
+      fe: 18.86
+      measured: 17.99
+    cogging_peak_to_peak: # N m
+      source: liu2019, figure 2.16(b)
+      how: curve
+      fe: 0.668
+      measured: 0.552
+    cogging_peak_to_peak_wu:
+      source: wu2015, figure 6.47(b)
+      how: curve
+      fe: 0.743
+      measured: 0.538
+      # Figure 6.23 of the same thesis gives 0.273 N m for the same machine.
+      fe_other_figure: 0.273
+    static_torque_5A:     # largest torque against rotor position, N m,
+      source: liu2019, figure 2.17   # with 5 A in phase A returning through B and C
+      how: curve
+      fe: 3.203
+      measured: 3.119
+    mean_torque_10A:      # N m, 10 A peak on the q axis
+      source: wu2015, figure 6.48(b)
+      how: curve
+      fe: 6.623
+      measured: 6.247
+    d_inductance_mH:
+      source: liu2019, table 3.5
+      how: stated
+      fe: 3.61
+      measured: 3.81
+
+  # The same rotor in the stator without tooth tips.
+  sheffield_12s8p_open:
+    emf_400rpm:           # the speed is not printed; 400 rpm follows from the
+      source: liu2019, figure 2.15(d)   # semi-closed machine's values at 100 rpm
+      how: bar
+      fe: 16.6727
+      measured: 16.019
+    cogging_peak_to_peak:
+      source: liu2019, figure 2.16(c)
+      how: curve
+      fe: 1.613
+      measured: 1.441
+    static_torque_5A:
+      source: liu2019, figure 2.17
+      how: curve
+      fe: 2.962
+      measured: 2.817
+
+  sheffield_12s10p:
+    emf_100rpm:
+      source: liu2019, figure 3.11(d)
+      how: bar
+      fe: 5.2361
+      measured: 5.1064
+    static_torque_5A:
+      source: liu2019, figure 3.11(e)
+      how: curve
+      fe: 3.730
+      measured: 3.591
+    d_inductance_mH:
+      source: liu2019, table 3.5
+      how: stated
+      fe: 4.36
+      measured: 4.33
+
+  sheffield_12s14p:
+    emf_100rpm:
+      source: liu2019, figure 6.10(b)
+      how: bar
+      fe: 5.247           # the waveform of figure 6.10(a) gives 5.151
+      measured: 5.219
+    static_torque_5A:
+      source: liu2019, figure 6.10(c)
+      how: curve
+      fe: 3.659
+      measured: 3.597
+    static_torque_1A:
+      source: liu2019, figure 6.10(c)
+      how: curve
+      fe: 0.736
+      measured: 0.709
+
+  # Machine A of the paper: every tooth wound, equal teeth.
+  ishak_12s10p:
+    emf_400rpm:           # the speed is not printed on the figures; 400 r/min
+      source: ishak2005, figures 8 and 12, table III   # is the rated speed and table III's
+      how: curve (raster)
+      fe: 14.63
+      measured: 14.54
+      analytical: 15.39   # table III, stated
+    six_step_torque_10A:  # N m, mean with two phases carrying 10 A dc
+      source: ishak2005, figure 13
+      how: curve (raster)
+      fe: 5.784
+      measured: 5.859
+    cogging_peak_to_peak:
+      source: ishak2005, figure 14
+      how: curve (raster)
+      fe: 0.231
+      measured: 0.181
+    self_minus_mutual_mH: # self-inductance less mutual, table IV
+      source: ishak2005, table IV
+      how: stated
+      fe: 3.63            # 3.3 + 0.33
+      measured: 3.23      # 2.91 + 0.32
+
+  # Machine B of the thesis: outer rotor, 9 coils a phase in 3 parallel
+  # branches of 3, star.
+  vu_27s18p:
+    emf_rms_3150rpm:      # phase back-EMF at the terminals, V RMS
+      source: vu2012, no-load test against speed (chapter 10)
+      how: curve
+      fe: 103.21
+      measured: 99.34
+    mean_torque_10A_rms:  # N m, 10 A RMS at the terminals on the q axis
+      source: vu2012, figures 6.3 and 6.4
+      how: curve
+      fe: 8.61
+    cogging_peak_to_peak_linear_steel:
+      source: vu2012, chapter 6, steel of constant permeability
+      how: stated
+      fe: 1.2
+    load_test:            # resistive load at 720 rpm, windings at 97 C
+      source: vu2012, load test table
+      how: stated
+      current_rms_A: 9.13
+      measured_torque: 7.868   # electrical output and losses over speed
