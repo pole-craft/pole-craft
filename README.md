@@ -52,6 +52,8 @@ sudo apt-get install libglu1-mesa libxcursor1 libxft2 libxinerama1 libxrender1 l
 
 ## Try it
 
+The short way through the commands is the [quick start](https://github.com/pole-craft/pole-craft/blob/main/docs/quick_start.md); the [worked example](https://github.com/pole-craft/pole-craft/blob/main/docs/worked_example.md) takes a QDD motor from its design file to a torque-speed curve. What the tool does not do, and where its results differ from FEMM and from measured motors, is under [limitations](https://github.com/pole-craft/pole-craft/blob/main/docs/limitations.md).
+
 Save an example design, for instance [qdd_outer_36s42p.yaml](https://raw.githubusercontent.com/pole-craft/pole-craft/main/designs/qdd_outer_36s42p.yaml), into the folder you are working in. The others are in the [designs folder](https://github.com/pole-craft/pole-craft/tree/main/designs), and a clone of the repository contains them all. Then mesh it and save a picture:
 
 ```
@@ -264,7 +266,7 @@ Without the `mesh` extra everything except meshing works, and the meshing tests 
 
 The project is just starting. Ideas, questions, bug reports and motor data for validation are welcome: please [open an issue](https://github.com/pole-craft/pole-craft/issues).
 
-How the package fits together, and how to add a machine type, is described in [docs/architecture.md](https://github.com/pole-craft/pole-craft/blob/main/docs/architecture.md). How its results compare with a published, measured motor of this class, and where they disagree, is in [docs/u8_comparison.md](https://github.com/pole-craft/pole-craft/blob/main/docs/u8_comparison.md).  How its results compare with five motors that others built, tested and published is in [docs/published_motors.md](https://github.com/pole-craft/pole-craft/blob/main/docs/published_motors.md). How fast it is, against FEMM, is in [docs/benchmarks.md](https://github.com/pole-craft/pole-craft/blob/main/docs/benchmarks.md).
+How the package fits together, and how to add a machine type, is described in [docs/architecture.md](https://github.com/pole-craft/pole-craft/blob/main/docs/architecture.md). How its results compare with a published, measured motor of this class, and where they disagree, is in [docs/u8_comparison.md](https://github.com/pole-craft/pole-craft/blob/main/docs/u8_comparison.md). How its results compare with six motors that others built, tested and published is in [docs/published_motors.md](https://github.com/pole-craft/pole-craft/blob/main/docs/published_motors.md). How fast it is, against FEMM, is in [docs/benchmarks.md](https://github.com/pole-craft/pole-craft/blob/main/docs/benchmarks.md).
 
 ## License
 

@@ -3,13 +3,11 @@
 How Pole-Craft fits together, for anyone who wants to read or change the
 code. It can be ahead of the latest release.
 
-What works today: a design file is loaded and checked, turned into geometry,
-meshed, and the magnetic field is solved with steel that saturates, at any
-rotor angle. Torque and the flux linked by each phase are read off the
-solved field. Studies over many solves give cogging, back-EMF, losses,
-flux and efficiency maps, and sweeps over design values.
-What is not built yet: a real magnet grade, and any machine other than the
-outer- and inner-rotor ones.
+A design file is loaded, turned into geometry, meshed and solved, with steel
+that saturates, at any rotor angle. Studies over many solves give the figures
+of a motor. What is not built yet: a real magnet grade, and built-in machines
+other than the outer- and inner-rotor ones. See
+[limitations.md](limitations.md).
 
 ## From design file to results
 
@@ -61,8 +59,7 @@ results
 4. `build_problem` in `polecraft/core/problem.py` puts a material (steel
    stacked, magnet at temperature, per the design file), a current
    density and a magnetisation on every triangle, and fixes the potential
-   on the inner and outer surface. The material models are in
-   `polecraft/core/materials.py`.
+   on the inner and outer surface.
 5. `solve` in `polecraft/core/solver.py` solves for the vector potential by
    Newton iteration and returns the potential, the flux density in every
    triangle and a record of the iteration.
@@ -70,13 +67,12 @@ results
    and its solution and give the torque on the rotor and the flux linked by
    each phase, for the whole machine.
 
-The `polecraft mesh` command (`polecraft/cli.py`) runs steps 1 to 3 and
-saves a picture with `polecraft/plot.py`. `polecraft/timing.py` times the
-stages. `examples/mesh_a_design.py` does the same from Python.
-
-`polecraft solve` runs all six steps with stand-in materials and draws
-the field; `polecraft report` runs studies and writes a report, and
-`polecraft animate` draws the field as the rotor turns.
+The commands are in `polecraft/cli.py`: `polecraft mesh` runs steps 1 to 3,
+`polecraft solve` all six with stand-in materials, `polecraft report` runs
+studies and writes a report, and `polecraft animate` draws the field as the
+rotor turns. Pictures are drawn by `polecraft/plot.py`.
+`polecraft/timing.py` times the stages of a run, and
+`polecraft/benchmark.py` times a machine section by section.
 
 ## What each package does
 
@@ -94,7 +90,7 @@ works with regions, materials, coils and magnets only.
 - `polecraft/core/materials.py`: reluctivity against flux density, from a
   BH table or a formula, and magnets. Material files are in
   `polecraft/data/materials/`, one per steel, magnet or conductor;
-  M270-35A, with loss data, is from a maker's brochure.
+ 
 - `polecraft/core/problem.py`: the `Problem` the solver is given, built for
   a machine or by hand for solver tests. It also says where the
   windings and the air gap are.
@@ -110,9 +106,12 @@ works with regions, materials, coils and magnets only.
   steel and magnet flux density and the core-loss density.
 
 **`polecraft/femm.py`** writes the same model as a script for FEMM, a
-separate field program, from the same regions, materials and currents. It
-is how the solver is checked: the package never runs FEMM. The stored FEMM
-results and the script that makes them are in `tests/data/femm/`.
+separate field program. It is how the solver is checked: the package never
+runs FEMM. The stored results are in `tests/data/femm/`, the comparisons in
+`tests/benchmark_suite.py`, those with published motors in
+`tests/published_suite.py`, and one with a measured motor in
+`tests/studies/test_u8_comparison.py`. Scripts in `benchmarks/` write the
+result pages.
 
 **`polecraft/machines/`** holds one module per machine type, and the
 contract they follow in `polecraft/machines/base.py`. The machines are
@@ -122,10 +121,10 @@ maps a design file's `type` to a machine is in
 `polecraft/machines/__init__.py`, the only place where a machine type is
 named. Other installed packages can add types (see below).
 
-**`polecraft/studies/`** holds calculations over many solves, one module
-each: cogging, back-EMF, loaded torque, inductance, copper and core loss,
+**`polecraft/studies/`** holds the calculations built on the field, one
+module each: cogging, back-EMF, loaded torque, inductance, copper and core loss,
 flux map, torque-speed, efficiency, saturation, demagnetisation,
-mechanical, end effect, stall heating, sweeps and reports.
+mechanical, end effect, stall heating, sweeps, reports and animation.
 
 Three rules keep these apart:
 
@@ -137,8 +136,9 @@ Three rules keep these apart:
 
 ## The machine contract
 
-Every machine is a subclass of `Machine` in `polecraft/machines/base.py` and
-offers five things:
+Every machine is a subclass of `Machine` in `polecraft/machines/base.py`. It
+holds its `design`, whose slots, poles, winding and materials the core reads,
+and offers five things:
 
 - `parameters()`: the dimensions that define the machine, as read from the
   design file.
@@ -159,13 +159,13 @@ polarity points) are stated in the docstrings of that module and of
 ## Units
 
 A design file is in the units an engineer types: millimetres, degrees and
-degrees Celsius, with the unit in the field name, as in `air_gap_mm`. The
-`Design` object keeps those names and units.
+degrees Celsius, with the unit in the field name, as in `air_gap_mm`.
 
 Geometry and field quantities in `polecraft/core/` are in SI: metres,
 radians, tesla, amperes. The few values kept in degrees for reporting say
-so in their name, as in `angle_deg`. The change of units happens in one
-place for each machine, where it builds its geometry.
+so in their name, as in `angle_deg`; temperatures stay in degrees Celsius. Values from a design file are converted
+only through `polecraft/units.py`, mostly where a machine builds its
+geometry.
 
 Fields are per metre of depth in the solver. The stack length goes into the
 problem as its depth, and the results (flux linkage, torque) are scaled by
@@ -181,7 +181,8 @@ it and by the number of slices in the machine.
 2. Write a subclass of `Machine`, set its `Parameters` to that class, and
    implement `build_geometry`. Convert to SI there. `excitation` and
    `symmetry` come from the base class and suit a three-phase winding with
-   a coil on every tooth; override them for anything else.
+   a coil on every tooth; override them for anything else. Implement
+   `coil_shape` too: the report and the studies of the winding need it.
 3. Add the machine to the table in `polecraft/machines/__init__.py`.
 4. Add a design file to `designs/` and tests under `tests/machines/`. The
    tests for the outer-rotor machine show what to check: region areas

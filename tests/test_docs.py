@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from polecraft import cli
 from polecraft.machines import machine_types
 from polecraft.machines.base import Machine
 
@@ -122,6 +123,14 @@ def test_document_covers_what_it_should(document: str) -> None:
 
 def test_document_says_what_is_not_built_yet(document: str) -> None:
     assert "not built yet" in document
+
+
+def test_every_top_level_module_and_command_is_named(document: str, package_dir: Path) -> None:
+    for module in sorted(package_dir.glob("*.py")):
+        if not module.name.startswith("__"):
+            assert f"polecraft/{module.name}" in named_paths(document), module.name
+    for command in cli.COMMANDS:
+        assert f"`polecraft {command}`" in document, command
 
 
 def test_document_stays_short(document: str) -> None:

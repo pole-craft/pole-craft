@@ -1,6 +1,6 @@
 # Comparison with published motors
 
-Pole-Craft's results for five motors that other people designed, built and
+Pole-Craft's results for six motors that other people designed, built and
 tested, set beside the numbers they published. For each motor the sources
 give two things to compare with: the authors' own 2D finite-element results
 and their measurements on the prototype. The tests
