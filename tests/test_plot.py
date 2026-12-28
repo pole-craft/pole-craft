@@ -542,6 +542,41 @@ def test_a_solution_of_another_problem_is_refused() -> None:
             draw_field(problem, wrong)
 
 
+@pytest.mark.parametrize("node_count", [0, 3])
+def test_a_field_without_triangles_is_refused(node_count: int) -> None:
+    problem = Problem(
+        nodes=np.zeros((node_count, 2)),
+        triangles=np.empty((0, 3), dtype=int),
+        materials=(LinearMaterial(1.0),),
+    )
+    solution = Solution(
+        potential=np.zeros(node_count), flux_density=np.empty((0, 2)),
+        reluctivity=np.empty(0), residuals=(), steps=(),
+    )
+    with pytest.raises(ValueError, match="at least one triangle"):
+        draw_field(problem, solution)
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+def test_non_finite_field_potential_is_refused(value: float) -> None:
+    problem, solution = field_model()
+    potential = solution.potential.copy()
+    potential[0] = value
+    with pytest.raises(ValueError, match="potential.*finite"):
+        draw_field(problem, dataclasses.replace(solution, potential=potential))
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+def test_non_finite_field_flux_density_is_refused(value: float, tmp_path: Path) -> None:
+    problem, solution = field_model()
+    flux = solution.flux_density.copy()
+    flux[-1, 1] = value
+    path = tmp_path / "field.png"
+    with pytest.raises(ValueError, match="flux density.*finite"):
+        plot_field(problem, dataclasses.replace(solution, flux_density=flux), path)
+    assert not path.exists()
+
+
 def test_field_picture_of_the_reference_motor(tmp_path: Path) -> None:
     pytest.importorskip("gmsh", reason="meshing needs the optional Gmsh package")
     from polecraft.core.materials import Magnet, load_material

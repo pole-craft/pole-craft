@@ -160,12 +160,19 @@ def draw_field(
     whole repeats of the field). Axes are in millimetres; ``extent``,
     (left, right, bottom, top) in millimetres, fixes what they show, so that
     pictures at several rotor angles have the same view.
+
+    The mesh must have at least one triangle. The potential at every node
+    and the flux density in every triangle must be finite.
     """
     if solution.potential.shape != (len(problem.nodes),) or solution.flux_density.shape != (
         len(problem.triangles),
         2,
     ):
         raise ValueError("the solution does not belong to this problem: the sizes differ")
+    if problem.triangles.size == 0:
+        raise ValueError("a field picture needs at least one triangle")
+    if not np.all(np.isfinite(solution.potential)):
+        raise ValueError("the potential must be finite at every node")
     if isinstance(lines, bool) or not isinstance(lines, (int, np.integer)) or lines < 0:
         raise ValueError(f"lines must be a whole number, zero or more, not {lines!r}")
     if not math.isfinite(rotor_turn):
@@ -179,9 +186,12 @@ def draw_field(
                 f"and bottom below top, not {extent!r}"
             )
     flux_density = np.hypot(solution.flux_density[:, 0], solution.flux_density[:, 1])
+    peak = float(flux_density.max())
+    if not math.isfinite(peak):
+        raise ValueError("the flux density must be finite in every triangle")
     if largest is None:
         # With no field at all there is still a scale to draw.
-        largest = float(flux_density.max()) if flux_density.size and flux_density.max() > 0 else 1.0
+        largest = peak if peak > 0 else 1.0
     elif not (math.isfinite(largest) and largest > 0.0):
         raise ValueError(f"largest must be a flux density above zero, in tesla, not {largest}")
 
@@ -226,7 +236,7 @@ def draw_field(
     scale = make_axes_locatable(axes).append_axes("right", size="4%", pad=0.15)
     figure.colorbar(
         shading, cax=scale, label="flux density (T)",
-        extend="max" if flux_density.size and flux_density.max() > largest else "neither",
+        extend="max" if peak > largest else "neither",
     )
     return figure
 
